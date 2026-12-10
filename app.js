@@ -641,17 +641,8 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // --- Storage & Data ---
-function ensureDefaultCompartmentAssets() {
-  let added = false;
-  DEFAULT_ASSETS.filter(a => a.type === 'certificate' || a.type === 'bond').forEach(defAsset => {
-    if (!AppState.assets.some(a => a.symbol === defAsset.symbol)) {
-      AppState.assets.push(defAsset);
-      added = true;
-    }
-  });
-  return added;
-}
-
+// La lista salvata è l'unica fonte: i DEFAULT_ASSETS valgono solo al primo avvio,
+// altrimenti gli strumenti eliminati dall'utente ricomparirebbero.
 function loadStoredData() {
   const storedAssets = localStorage.getItem('marketpulse_assets');
   if (storedAssets) {
@@ -720,13 +711,6 @@ function loadStoredData() {
   }
   if (migratedCurrency) {
     saveAssetsToStorage();
-  }
-
-  // Ensure default certificates & bonds exist in AppState.assets (local-only, never trigger premature cloud overwrite on boot)
-  if (ensureDefaultCompartmentAssets()) {
-    try {
-      localStorage.setItem('marketpulse_assets', JSON.stringify(AppState.assets));
-    } catch (e) {}
   }
 
   // Load persisted portfolios (multi-portfolio with backward compatibility)
@@ -4445,6 +4429,7 @@ function renderAssetList() {
         saveAssetsToStorage(true);
         saveHistoryToStorage();
         renderAssetList();
+        renderCertificatesRadar();
         updateSelectedAssetHeader();
       });
     }
@@ -9858,7 +9843,6 @@ function setupModals() {
 
           if (Array.isArray(imported.assets) && imported.assets.length > 0) {
             AppState.assets = imported.assets;
-            ensureDefaultCompartmentAssets();
             localStorage.setItem('marketpulse_assets', JSON.stringify(AppState.assets));
           }
 
@@ -9874,6 +9858,7 @@ function setupModals() {
           triggerCloudSync(true);
           setTimeout(() => {
             renderAssetList();
+            renderCertificatesRadar();
             updateSelectedAssetHeader();
             if (modalSettings) modalSettings.classList.remove('open');
           }, 600);
@@ -10323,7 +10308,6 @@ function handleRemoteCloudData(remoteData) {
 
     if (Array.isArray(remoteData.assets) && remoteData.assets.length > 0) {
       AppState.assets = remoteData.assets;
-      ensureDefaultCompartmentAssets();
       localStorage.setItem('marketpulse_assets', JSON.stringify(AppState.assets));
       changed = true;
     }
@@ -10341,6 +10325,7 @@ function handleRemoteCloudData(remoteData) {
 
     if (changed) {
       renderAssetList();
+      renderCertificatesRadar();
       updateSelectedAssetHeader();
     }
   } finally {
