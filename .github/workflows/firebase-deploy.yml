@@ -1,0 +1,45 @@
+# Deploy automatico di MarketPlusFID su Firebase (Hosting + regole Firestore)
+# Parte a ogni push su main (anche quando unisci una PR) oppure a mano da GitHub > Actions.
+# Richiede il secret FIREBASE_SERVICE_ACCOUNT (JSON di un service account Google Cloud).
+
+name: Deploy Firebase
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FIREBASE_PROJECT: marketpulsepro-682ff
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Autenticazione Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Deploy su Firebase
+        run: >
+          npx --yes firebase-tools deploy
+          --only hosting,firestore:rules
+          --project "$FIREBASE_PROJECT"
+          --non-interactive
+          --message "GitHub Actions ${GITHUB_SHA::7}"

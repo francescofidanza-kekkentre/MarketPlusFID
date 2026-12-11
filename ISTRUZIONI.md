@@ -75,17 +75,19 @@ La scheda **Rischio** lavora sempre sull'asset selezionato nella Watchlist (su M
 
 ### Calcolatore di Position Sizing (Passo-Passo)
 Serve a stabilire **quante quote comprare** senza mai rischiare più di una percentuale prefissata del tuo capitale:
-1. **Capitale di Trading**: inserisci il capitale totale dedicato all'operatività (es. `10.000 €`).
+1. **Capitale di Trading**: inserisci il capitale totale dedicato all'operatività, **sempre in euro** (es. `10.000 €`).
 2. **Rischio Massimo (%)**: indica la % massima che accetti di perdere se l'operazione tocca lo Stop Loss (di norma tra **`1%`** e **`2%`**).
 3. **Prezzo d'Ingresso (Entry)**: viene precompilato automaticamente con il prezzo attuale dell'asset, ma puoi modificarlo se vuoi entrare con un ordine limite.
-4. **Stop Loss**: inserisci il livello di uscita protettiva; sotto al campo viene mostrata automaticamente la **distanza percentuale** dall'ingresso.
+4. **Stop Loss**: inserisci il livello di uscita protettiva; accanto al nome del campo viene mostrata automaticamente la **distanza percentuale** dall'ingresso. Deve essere **sotto** l'ingresso: il calcolatore serve solo per operazioni di acquisto.
 5. **Take Profit (Target)**: inserisci l'obiettivo di prezzo per visualizzare il potenziale guadagno percentuale.
 6. **Lettura dei Risultati**:
    - **Quantità / Quote da Acquistare**: numero esatto di azioni, quote ETF o token da comprare.
    - **Controvalore Operazione**: importo totale richiesto per aprire la posizione.
-   - **Rischio Monetario Massimo**: perdita massima in euro/dollari se scatta lo Stop Loss.
+   - **Rischio Monetario Massimo**: perdita massima in euro che accetti se scatta lo Stop Loss. La quantità è arrotondata per difetto, quindi la perdita calcolata può essere un po' più bassa.
    - **Guadagno Potenziale**: profitto atteso al raggiungimento del Take Profit.
    - **Rapporto Rischio/Rendimento (`R:R`)**: confronta guadagno potenziale e rischio (es. `1 : 2.50`). Un rapporto pari o superiore a `1 : 2` indica un'operazione statisticamente equilibrata.
+7. **Titoli in valuta estera**: ingresso, stop e target restano nella valuta del titolo, mentre quantità e risultati sono calcolati **in euro**. Una nota sotto i risultati mostra il cambio usato: quello euro/dollaro è aggiornato dal mercato (finché non arriva si usa un valore indicativo, segnalato nella nota), quelli di sterlina e franco svizzero sono sempre indicativi. Per le altre valute il cambio non è disponibile e il calcolatore lo segnala invece di dare una quantità sbagliata.
+8. **Avvisi**: un riquadro giallo segnala se lo stop non è sotto l'ingresso, se il target non è sopra l'ingresso, se un campo è vuoto o a zero, se il rischio scelto non basta per una sola quota o se la posizione costa più del tuo capitale. In quest'ultimo caso indica anche quante quote puoi comprare al massimo e con quale rischio.
 
 Se nella **Valutazione IA** premi **⚡ Applica al Calcolatore Rischio**, Ingresso, Stop Loss e Take Profit vengono sostituiti dai livelli suggeriti per quel titolo e restano validi **per tutta la sessione corrente**, anche se cambi titolo o ricarichi la pagina; una nota in cima al calcolatore lo segnala. Premi **Ripristina automatici** per tornare subito ai valori calcolati dall'app; alla successiva apertura dell'app tornano comunque i valori automatici.
 

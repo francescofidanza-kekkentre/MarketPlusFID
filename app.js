@@ -344,6 +344,7 @@ const AppState = {
   fxRates: {
     EURUSD: 1.085 // 1 EUR = 1.085 USD (1 USD = ~0.9217 EUR)
   },
+  fxRatesLive: false, // true quando EURUSD arriva dal mercato e non dal valore di riserva
   cachedBars: {}, // symbol_DAILY, symbol_INTRADAY, or symbol_timeframe -> []
   renderedBars: [], // currently visible slice of bars on screen
   barsLastUpdated: {}, // key -> timestamp ms
@@ -699,7 +700,7 @@ function loadStoredData() {
   let migratedCurrency = false;
   for (const asset of AppState.assets) {
     if (!asset.currency) {
-      asset.currency = inferCurrencyFromSymbolOrExchange(asset.marketSymbol || asset.symbol, asset.exchange);
+      asset.currency = inferAssetCurrency(asset);
       migratedCurrency = true;
     }
     const dailyBars = AppState.cachedBars[`${asset.symbol}_DAILY`] ||
@@ -1043,6 +1044,13 @@ function inferCurrencyFromSymbolOrExchange(sym = '', exchange = '') {
   return 'USD';
 }
 
+// Valuta di un asset che non l'ha salvata: le coppie crypto in EUR (es. ADAEUR) non sono in dollari
+function inferAssetCurrency(asset) {
+  const sym = String(asset.marketSymbol || asset.symbol || '').toUpperCase();
+  if (asset.type === 'crypto') return /.EUR$/.test(sym) ? 'EUR' : 'USD';
+  return inferCurrencyFromSymbolOrExchange(sym, asset.exchange);
+}
+
 function getCurrencySymbol(assetOrCurrency) {
   let code = AppState.settings?.currency || 'EUR';
   if (typeof assetOrCurrency === 'string') {
@@ -1054,7 +1062,7 @@ function getCurrencySymbol(assetOrCurrency) {
     if (assetOrCurrency.currency) {
       code = String(assetOrCurrency.currency).trim().toUpperCase();
     } else {
-      code = inferCurrencyFromSymbolOrExchange(assetOrCurrency.marketSymbol || assetOrCurrency.symbol, assetOrCurrency.exchange);
+      code = inferAssetCurrency(assetOrCurrency);
     }
   }
   const map = {
@@ -1546,6 +1554,8 @@ async function pollLivePrices() {
           const rate = parseFloat(data.price);
           if (rate > 0.5 && rate < 2.0) {
             AppState.fxRates.EURUSD = rate;
+            AppState.fxRatesLive = true;
+            calculateRiskOutput(); // ricalcola quantità e controvalore con il cambio aggiornato
           }
         }
       }).catch(() => {});
@@ -5866,7 +5876,9 @@ function formatPriceWithIso(val, asset) {
   const curSym = curIso === 'EUR' ? '€' : (curIso === 'USD' ? '$' : (getCurrencySymbol(asset) || curIso).trim());
   const decStr = (val >= 1000)
     ? val.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    : Number(val).toFixed(2).replace('.', ',');
+    : (val > 0 && val < 1)
+      ? Number(Number(val).toPrecision(4)).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 16 })
+      : Number(val).toFixed(2).replace('.', ',');
   return `${decStr} ${curSym} (${decStr} ${curIso})`;
 }
 
@@ -6794,34 +6806,36 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
   // --- Dynamic Structured AI Evaluation & Trade Setup Plan (Requested Format) ---
   // Trade Setup Levels
   const entryPrice = currentPrice;
+  const planDecimals = getRiskPriceDecimals(entryPrice);
+  const roundPlan = (v) => Number(v.toFixed(planDecimals));
   let stopLossPrice = (
     (supportLevel > 0 && supportLevel < entryPrice * 0.99 && supportLevel >= entryPrice * 0.88)
-      ? Math.round(supportLevel * 100) / 100
-      : Math.round(entryPrice * 0.965 * 100) / 100
+      ? roundPlan(supportLevel)
+      : roundPlan(entryPrice * 0.965)
   );
   if (stopLossPrice >= entryPrice) {
-    stopLossPrice = Math.round(entryPrice * 0.965 * 100) / 100;
+    stopLossPrice = roundPlan(entryPrice * 0.965);
   }
   // Stop adattato alla volatilità: se lo stop è più vicino di 1 ATR (rumore di una seduta normale)
   // lo si allarga a 2 ATR, senza superare il 12% dall'ingresso.
   if (adv.atr14 != null && adv.atr14 > 0 && (entryPrice - stopLossPrice) < adv.atr14) {
-    const atrStop = Math.round(Math.max(entryPrice - 2 * adv.atr14, entryPrice * 0.88) * 100) / 100;
+    const atrStop = roundPlan(Math.max(entryPrice - 2 * adv.atr14, entryPrice * 0.88));
     if (atrStop < stopLossPrice) stopLossPrice = atrStop;
   }
 
   let takeProfitPrice;
   {
-    const slDist = Math.max(0.01, entryPrice - stopLossPrice);
+    const slDist = Math.max(10 ** -planDecimals, entryPrice - stopLossPrice);
     if (resistanceLevel > entryPrice * 1.02 && (resistanceLevel - entryPrice) / slDist >= 1.3) {
       // Una resistenza molto lontana (es. massimo prima di un crollo) non è un obiettivo realistico:
       // il target viene limitato a 3 volte il rischio (R/R massimo 1 : 3)
-      takeProfitPrice = Math.round(Math.min(resistanceLevel, entryPrice + slDist * 3) * 100) / 100;
+      takeProfitPrice = roundPlan(Math.min(resistanceLevel, entryPrice + slDist * 3));
     } else {
-      takeProfitPrice = Math.round((entryPrice + slDist * 1.85) * 100) / 100;
+      takeProfitPrice = roundPlan(entryPrice + slDist * 1.85);
     }
   }
 
-  const setupRr = (Math.max(0, takeProfitPrice - entryPrice) / Math.max(0.0001, entryPrice - stopLossPrice)).toFixed(2);
+  const setupRr = (Math.max(0, takeProfitPrice - entryPrice) / Math.max(10 ** -planDecimals, entryPrice - stopLossPrice)).toFixed(2);
 
   // Box 4: Prezzi Chiave Consigliati (context-aware: in-portfolio vs buy-only)
   if (factorStrategyEl) {
@@ -6948,9 +6962,9 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
     }
   }
 
-  const capVal = parseFloat(document.getElementById('calcCapital')?.value) || 2000;
-  const riskPctVal = parseFloat(document.getElementById('calcRiskPct')?.value) || 1.0;
-  const riskCashVal = (capVal * riskPctVal) / 100;
+  const capVal = parseFloat(document.getElementById('calcCapital')?.value);
+  const riskPctVal = parseFloat(document.getElementById('calcRiskPct')?.value);
+  const riskCashVal = (capVal > 0 && riskPctVal > 0) ? (capVal * riskPctVal) / 100 : null;
 
   // Structured Technical Narrative
   let structuredNarrativeText = '';
@@ -7024,7 +7038,7 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
       <div class="ai-plan-line"><strong>${pfCtx.inPortfolio ? 'Prezzo Attuale' : 'Ingresso'}</strong> <span class="ai-val-entry">${formatPriceWithIso(entryPrice, asset)}</span></div>
       <div class="ai-plan-line"><strong>${pfCtx.inPortfolio ? 'Stop / Uscita' : 'Stop loss'}</strong> <span class="ai-val-sl">${formatPriceWithIso(stopLossPrice, asset)}</span></div>
       <div class="ai-plan-line"><strong>${pfCtx.inPortfolio ? 'Target Vendita' : 'Take profit'}</strong> <span class="ai-val-tp">${formatPriceWithIso(takeProfitPrice, asset)}</span></div>
-      <div class="ai-plan-line"><strong>Rischio</strong> <span class="ai-val-risk">${formatRiskCash(riskCashVal, asset)}</span></div>
+      <div class="ai-plan-line"><strong>Rischio</strong> <span class="ai-val-risk ai-risk-cash">${riskCashVal == null ? '—' : formatRiskCash(riskCashVal)}</span></div>
       <div class="ai-plan-line"><strong>R/R</strong> <span class="ai-val-rr">1 : ${setupRr}</span></div>
     `;
   }
@@ -7034,14 +7048,14 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
       const entryInp = document.getElementById('calcEntryPrice');
       const slInp = document.getElementById('calcStopLoss');
       const tpInp = document.getElementById('calcTakeProfit');
-      if (entryInp) entryInp.value = entryPrice.toFixed(2);
-      if (slInp) slInp.value = stopLossPrice.toFixed(2);
-      if (tpInp) tpInp.value = takeProfitPrice.toFixed(2);
+      if (entryInp) entryInp.value = entryPrice.toFixed(planDecimals);
+      if (slInp) slInp.value = stopLossPrice.toFixed(planDecimals);
+      if (tpInp) tpInp.value = takeProfitPrice.toFixed(planDecimals);
       AppState.riskCalcLockedSymbol = asset.symbol;
       setRiskOverride(asset.symbol, {
-        entry: Number(entryPrice.toFixed(2)),
-        sl: Number(stopLossPrice.toFixed(2)),
-        tp: Number(takeProfitPrice.toFixed(2))
+        entry: roundPlan(entryPrice),
+        sl: roundPlan(stopLossPrice),
+        tp: roundPlan(takeProfitPrice)
       });
       updateRiskOverrideNote(asset);
 
@@ -7113,7 +7127,7 @@ function updateRiskCalculatorPreloads(asset, forceReset = false) {
   const slInput = document.getElementById('calcStopLoss');
   const tpInput = document.getElementById('calcTakeProfit');
 
-  const curSym = getCurrencySymbol(asset).trim();
+  const curSym = getCurrencySymbol(getRiskCalcFx(asset).code).trim();
   [entryInput, slInput, tpInput].forEach(inp => {
     const affix = inp?.parentElement?.querySelector('.input-affix');
     if (affix) affix.textContent = curSym;
@@ -7123,9 +7137,9 @@ function updateRiskCalculatorPreloads(asset, forceReset = false) {
   const override = (asset && !asset.isPortfolio) ? getRiskOverride(asset.symbol) : null;
   if (override && (forceReset || AppState.riskCalcLockedSymbol !== asset.symbol)) {
     // Titolo con parametri applicati in questa sessione: si ripristinano al posto dei valori automatici
-    entryInput.value = override.entry.toFixed(2);
-    slInput.value = override.sl.toFixed(2);
-    tpInput.value = override.tp.toFixed(2);
+    entryInput.value = override.entry.toFixed(getRiskPriceDecimals(override.entry));
+    slInput.value = override.sl.toFixed(getRiskPriceDecimals(override.entry));
+    tpInput.value = override.tp.toFixed(getRiskPriceDecimals(override.entry));
     AppState.riskCalcLockedSymbol = asset.symbol;
     calculateRiskOutput();
     return;
@@ -7139,65 +7153,152 @@ function updateRiskCalculatorPreloads(asset, forceReset = false) {
   }
 
   if (asset && asset.price != null && !isNaN(asset.price)) {
-    entryInput.value = asset.price.toFixed(2);
+    const decimals = getRiskPriceDecimals(asset.price);
+    entryInput.value = asset.price.toFixed(decimals);
     // Default Stop Loss at -3.5%, Take Profit at +8.4%
-    slInput.value = (asset.price * 0.965).toFixed(2);
-    tpInput.value = (asset.price * 1.084).toFixed(2);
+    slInput.value = (asset.price * 0.965).toFixed(decimals);
+    tpInput.value = (asset.price * 1.084).toFixed(decimals);
+  } else if (forceReset && asset && !asset.isPortfolio) {
+    // Prezzo non ancora arrivato: non lasciare i livelli del titolo precedente
+    [entryInput, slInput, tpInput].forEach(inp => { inp.value = ''; });
   }
 
   calculateRiskOutput();
 }
 
+// Sotto 1 due decimali annullerebbero la distanza dello stop: si tengono 4 cifre oltre la prima significativa
+function getRiskPriceDecimals(price) {
+  return price > 0 && price < 1 ? Math.min(16, Math.ceil(-Math.log10(price)) + 4) : 2;
+}
+
+const RISK_FX_SUPPORTED = ['EUR', 'USD', 'USDT', 'GBP', 'CHF'];
+
+// Valuta del titolo e unità di quella valuta per 1 euro (rate null = cambio non disponibile)
+function getRiskCalcFx(asset) {
+  if (!asset || asset.isPortfolio) return { code: 'EUR', rate: 1 };
+  const code = String(asset.currency || inferAssetCurrency(asset)).trim().toUpperCase();
+  return { code, rate: RISK_FX_SUPPORTED.includes(code) ? getEurRate(code) : null };
+}
+
+function formatRiskNumber(val, decimals = 2) {
+  return val.toLocaleString('it-IT', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+
+// Il capitale è sempre in euro: prezzi nella valuta del titolo, risultati convertiti in euro.
 function calculateRiskOutput() {
-  const capital = parseFloat(document.getElementById('calcCapital').value) || 2000;
-  const riskPct = parseFloat(document.getElementById('calcRiskPct').value) || 1.0;
-  const entry = parseFloat(document.getElementById('calcEntryPrice').value) || 100;
-  const sl = parseFloat(document.getElementById('calcStopLoss').value) || 95;
-  const tp = parseFloat(document.getElementById('calcTakeProfit').value) || 110;
+  const readPositive = (id) => {
+    const v = parseFloat(document.getElementById(id).value);
+    return v > 0 ? v : null;
+  };
+  const capital = readPositive('calcCapital');
+  const riskPct = readPositive('calcRiskPct');
+  const entry = readPositive('calcEntryPrice');
+  const sl = readPositive('calcStopLoss');
+  const tp = readPositive('calcTakeProfit');
 
-  // Distances
-  const slDiff = Math.abs(entry - sl);
-  const tpDiff = Math.abs(tp - entry);
-  const slPct = (entry > 0) ? (slDiff / entry) * 100 : 0;
-  const tpPct = (entry > 0) ? (tpDiff / entry) * 100 : 0;
+  const asset = AppState.selectedAsset;
+  const isCrypto = !!asset && asset.type === 'crypto';
+  const { code: curCode, rate: fxRate } = getRiskCalcFx(asset);
+  const curSym = getCurrencySymbol(curCode).trim();
 
-  document.getElementById('calcSlDistance').textContent = `-${slPct.toFixed(1)}%`;
-  document.getElementById('calcTpDistance').textContent = `+${tpPct.toFixed(1)}%`;
+  // Distanze con il segno reale: uno stop sopra l'ingresso si vede subito
+  const distanceText = (level) => {
+    if (entry == null || level == null) return '—';
+    const pct = ((level - entry) / entry) * 100;
+    return `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+  };
+  document.getElementById('calcSlDistance').textContent = distanceText(sl);
+  document.getElementById('calcTpDistance').textContent = distanceText(tp);
 
-  // Maximum Risk Cash
-  const maxRiskCash = capital * (riskPct / 100);
+  const errors = [];
+  if (capital == null) errors.push('Inserisci un capitale maggiore di zero.');
+  if (riskPct == null) errors.push('Inserisci un rischio massimo maggiore di zero.');
+  if (entry == null && sl == null && tp == null) {
+    errors.push("Prezzo del titolo non ancora disponibile: attendi l'aggiornamento o inserisci ingresso, stop e target a mano.");
+  } else {
+    if (entry == null) errors.push("Inserisci un prezzo d'ingresso valido.");
+    if (sl == null) errors.push('Inserisci uno stop loss valido.');
+    else if (entry != null && sl >= entry) errors.push("Lo stop loss deve essere sotto il prezzo d'ingresso: correggilo per calcolare la quantità.");
+    if (tp == null) errors.push('Inserisci un take profit valido.');
+    else if (entry != null && tp <= entry) errors.push("Il take profit deve essere sopra il prezzo d'ingresso.");
+  }
+  if (fxRate == null) errors.push(`Cambio ${curCode}/EUR non disponibile: quantità e importi non possono essere calcolati.`);
 
-  // Position Sizing: shares = MaxRiskCash / SL_difference
-  let shares = 0;
-  if (slDiff > 0) {
-    shares = maxRiskCash / slDiff;
+  const stopOk = entry != null && sl != null && sl < entry;
+  const targetOk = entry != null && tp != null && tp > entry;
+  const maxRiskCash = capital != null && riskPct != null ? capital * (riskPct / 100) : null;
+  const sizeOk = stopOk && fxRate != null && maxRiskCash != null;
+
+  const unitLabel = isCrypto ? 'Token' : 'Quote';
+  // Arrotondamento sempre per difetto, per non superare rischio e capitale
+  // (il margine relativo assorbe solo gli errori binari, es. 99,9999999999 invece di 100)
+  const qtyUnit = isCrypto ? 10000 : 1;
+  const roundQty = (q) => Math.floor(q * qtyUnit * (1 + 1e-12)) / qtyUnit;
+  const qtyText = (q) => (isCrypto ? q.toFixed(4) : String(q));
+
+  let sharesText = '—';
+  let profitText = '—';
+  let investedText = '—';
+  let weightText = '—';
+  let fxText = '';
+  let overCapital = false;
+
+  if (fxRate != null && curCode !== 'EUR') {
+    const indicative = !AppState.fxRatesLive || !['USD', 'USDT'].includes(curCode);
+    fxText = `Prezzi in ${curSym}, risultati in € • 1 € = ${formatRiskNumber(fxRate, 4)} ${curSym}${indicative ? ' (cambio indicativo)' : ''}`;
   }
 
-  // Format shares (integer for stocks/ETFs if price > $10, decimals for crypto or small assets)
-  const isCrypto = AppState.selectedAsset && AppState.selectedAsset.type === 'crypto';
-  const formattedShares = isCrypto ? shares.toFixed(4) : Math.floor(shares);
+  if (sizeOk) {
+    const riskPerShareEur = (entry - sl) / fxRate;
+    const entryEur = entry / fxRate;
+    const shares = roundQty(maxRiskCash / riskPerShareEur);
+    const investedEur = shares * entryEur;
 
-  const totalInvested = (parseFloat(formattedShares) || 0) * entry;
-  const potentialProfit = (parseFloat(formattedShares) || 0) * tpDiff;
-  const portfolioWeight = (capital > 0) ? (totalInvested / capital) * 100 : 0;
+    sharesText = `${qtyText(shares)} ${unitLabel}`;
+    investedText = `${formatRiskNumber(investedEur)} €`;
+    weightText = `${((investedEur / capital) * 100).toFixed(1)}%`;
+    if (targetOk) profitText = `${formatRiskNumber(shares * (tp - entry) / fxRate)} €`;
+    if (fxText) fxText += ` • controvalore ${formatRiskNumber(shares * entry)} ${curSym}`;
 
-  // Risk / Reward Ratio
-  const rrRatio = slDiff > 0 ? (tpDiff / slDiff) : 0;
-
-  const curSym = getCurrencySymbol(AppState.selectedAsset) || '€';
+    overCapital = investedEur > capital + 0.005; // tolleranza di mezzo centesimo
+    if (shares === 0) {
+      errors.push(`Il rischio massimo di ${formatRiskNumber(maxRiskCash)} € non basta nemmeno per ${isCrypto ? 'la quantità minima (0,0001 token)' : `una quota, che ne rischia ${formatRiskNumber(riskPerShareEur)} €`}.`);
+    } else if (overCapital) {
+      const affordable = roundQty(capital / entryEur);
+      const limitText = affordable > 0
+        ? `Puoi comprare al massimo ${qtyText(affordable)} ${unitLabel}, con un rischio di ${formatRiskNumber(affordable * riskPerShareEur)} €.`
+        : `Il capitale non basta nemmeno per ${isCrypto ? 'la quantità minima (0,0001 token)' : 'una quota'}.`;
+      errors.push(`Servono ${formatRiskNumber(investedEur)} €, più del tuo capitale di ${formatRiskNumber(capital)} €. ${limitText}`);
+    }
+  }
 
   // Render Outputs
-  document.getElementById('calcOutputShares').textContent = `${formattedShares} ${isCrypto ? 'Token' : 'Quote'}`;
-  document.getElementById('calcOutputRiskCash').textContent = `${curSym}${maxRiskCash.toFixed(2)}`;
-  document.getElementById('calcOutputProfitCash').textContent = `${curSym}${potentialProfit.toFixed(2)}`;
-  document.getElementById('calcOutputTotalInvested').textContent = `${curSym}${totalInvested.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  document.getElementById('calcOutputPortfolioWeight').textContent = `${portfolioWeight.toFixed(1)}%`;
+  document.getElementById('calcOutputShares').textContent = sharesText;
+  document.getElementById('calcOutputRiskCash').textContent = maxRiskCash == null ? '—' : `${formatRiskNumber(maxRiskCash)} €`;
+  document.getElementById('calcOutputProfitCash').textContent = profitText;
+  document.getElementById('calcOutputTotalInvested').textContent = investedText;
+  const weightEl = document.getElementById('calcOutputPortfolioWeight');
+  weightEl.textContent = weightText;
+  weightEl.classList.toggle('calc-over-limit', overCapital);
 
+  const warningEl = document.getElementById('calcWarning');
+  const warningText = errors.join('\n');
+  if (warningEl.textContent !== warningText) warningEl.textContent = warningText;
+  warningEl.hidden = errors.length === 0;
+
+  const fxEl = document.getElementById('calcFxNote');
+  fxEl.textContent = fxText;
+  fxEl.hidden = !fxText;
+
+  // Risk / Reward Ratio (non dipende dal cambio)
+  const rrRatio = stopOk && targetOk ? (tp - entry) / (entry - sl) : null;
   const verdictEl = document.getElementById('calcRrVerdict');
-  document.getElementById('calcOutputRrRatio').textContent = `1 : ${rrRatio.toFixed(2)}`;
+  document.getElementById('calcOutputRrRatio').textContent = rrRatio == null ? '—' : `1 : ${rrRatio.toFixed(2)}`;
 
   verdictEl.className = 'rr-verdict-box';
-  if (rrRatio >= 2.0) {
+  if (rrRatio == null) {
+    verdictEl.classList.add('rating-neutral');
+  } else if (rrRatio >= 2.0) {
     verdictEl.classList.add('rating-strong-buy');
   } else if (rrRatio >= 1.5) {
     verdictEl.classList.add('rating-buy');
@@ -7208,10 +7309,8 @@ function calculateRiskOutput() {
   }
 
   // Keep AI Trade Plan Risk Line dynamically updated if visible
-  const riskLineEl = document.querySelector('.ai-val-risk');
-  if (riskLineEl && AppState.selectedAsset) {
-    riskLineEl.textContent = formatRiskCash(maxRiskCash, AppState.selectedAsset);
-  }
+  const riskLineEl = document.querySelector('.ai-risk-cash');
+  if (riskLineEl) riskLineEl.textContent = maxRiskCash == null ? '—' : formatRiskCash(maxRiskCash);
 }
 
 // --- Certificates Yield & Scenario Calculation ---
@@ -7898,7 +7997,7 @@ function setMobileActivePage(targetId) {
       }
     } else if (pageId === 'page-risk') {
       ensureRealAssetSelectedForMobile();
-      updateRightPanelMode();
+      updateRightPanelForSelection();
     } else if (pageId === 'page-portfolio') {
       if (AppState.activeFilter !== 'portfolio') {
         AppState.activeFilter = 'portfolio';
@@ -10653,17 +10752,19 @@ La scheda **Rischio** lavora sempre sull'asset selezionato nella Watchlist (su M
 
 ### Calcolatore di Position Sizing (Passo-Passo)
 Serve a stabilire **quante quote comprare** senza mai rischiare più di una percentuale prefissata del tuo capitale:
-1. **Capitale di Trading**: inserisci il capitale totale dedicato all'operatività (es. \`10.000 €\`).
+1. **Capitale di Trading**: inserisci il capitale totale dedicato all'operatività, **sempre in euro** (es. \`10.000 €\`).
 2. **Rischio Massimo (%)**: indica la % massima che accetti di perdere se l'operazione tocca lo Stop Loss (di norma tra **\`1%\`** e **\`2%\`**).
 3. **Prezzo d'Ingresso (Entry)**: viene precompilato automaticamente con il prezzo attuale dell'asset, ma puoi modificarlo se vuoi entrare con un ordine limite.
-4. **Stop Loss**: inserisci il livello di uscita protettiva; sotto al campo viene mostrata automaticamente la **distanza percentuale** dall'ingresso.
+4. **Stop Loss**: inserisci il livello di uscita protettiva; accanto al nome del campo viene mostrata automaticamente la **distanza percentuale** dall'ingresso. Deve essere **sotto** l'ingresso: il calcolatore serve solo per operazioni di acquisto.
 5. **Take Profit (Target)**: inserisci l'obiettivo di prezzo per visualizzare il potenziale guadagno percentuale.
 6. **Lettura dei Risultati**:
    - **Quantità / Quote da Acquistare**: numero esatto di azioni, quote ETF o token da comprare.
    - **Controvalore Operazione**: importo totale richiesto per aprire la posizione.
-   - **Rischio Monetario Massimo**: perdita massima in euro/dollari se scatta lo Stop Loss.
+   - **Rischio Monetario Massimo**: perdita massima in euro che accetti se scatta lo Stop Loss. La quantità è arrotondata per difetto, quindi la perdita calcolata può essere un po' più bassa.
    - **Guadagno Potenziale**: profitto atteso al raggiungimento del Take Profit.
    - **Rapporto Rischio/Rendimento (\`R:R\`)**: confronta guadagno potenziale e rischio (es. \`1 : 2.50\`). Un rapporto pari o superiore a \`1 : 2\` indica un'operazione statisticamente equilibrata.
+7. **Titoli in valuta estera**: ingresso, stop e target restano nella valuta del titolo, mentre quantità e risultati sono calcolati **in euro**. Una nota sotto i risultati mostra il cambio usato: quello euro/dollaro è aggiornato dal mercato (finché non arriva si usa un valore indicativo, segnalato nella nota), quelli di sterlina e franco svizzero sono sempre indicativi. Per le altre valute il cambio non è disponibile e il calcolatore lo segnala invece di dare una quantità sbagliata.
+8. **Avvisi**: un riquadro giallo segnala se lo stop non è sotto l'ingresso, se il target non è sopra l'ingresso, se un campo è vuoto o a zero, se il rischio scelto non basta per una sola quota o se la posizione costa più del tuo capitale. In quest'ultimo caso indica anche quante quote puoi comprare al massimo e con quale rischio.
 
 Se nella **Valutazione IA** premi **⚡ Applica al Calcolatore Rischio**, Ingresso, Stop Loss e Take Profit vengono sostituiti dai livelli suggeriti per quel titolo e restano validi **per tutta la sessione corrente**, anche se cambi titolo o ricarichi la pagina; una nota in cima al calcolatore lo segnala. Premi **Ripristina automatici** per tornare subito ai valori calcolati dall'app; alla successiva apertura dell'app tornano comunque i valori automatici.
 

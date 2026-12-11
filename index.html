@@ -25,7 +25,7 @@
   <link rel="apple-touch-icon-precomposed" href="apple-touch-icon.png">
 
   <title>MarketPulse Pro • Trading & Portfolio</title>
-  <link rel="stylesheet" href="style.css?v=72">
+  <link rel="stylesheet" href="style.css?v=73">
 </head>
 <body>
 
@@ -370,7 +370,7 @@
         <div class="tool-pane active" id="paneCalculator">
           
           <div class="calc-field-group">
-            <label>Capitale di Trading (€/$)<span class="helper">Portfolio disponibile</span></label>
+            <label>Capitale di Trading (€)<span class="helper">Portfolio disponibile</span></label>
             <div class="input-with-affix">
               <span class="input-affix">€</span>
               <input type="number" id="calcCapital" class="calc-input" value="2000" step="500">
@@ -426,6 +426,8 @@
             </div>
           </div>
 
+          <div class="calc-warning" id="calcWarning" role="status" hidden></div>
+
           <!-- Dynamic Results Card -->
           <div class="calc-results-card">
             <div class="result-row-primary">
@@ -456,6 +458,8 @@
               <span>Rapporto R:R (Rischio/Rendimento):</span>
               <span id="calcOutputRrRatio">1 : 2.40</span>
             </div>
+
+            <div class="calc-fx-note" id="calcFxNote" hidden></div>
           </div>
 
         </div>
@@ -1115,6 +1119,6 @@
   </div>
 
   <!-- Main JavaScript Logic -->
-  <script src="app.js?v=74"></script>
+  <script src="app.js?v=75"></script>
 </body>
 </html>
