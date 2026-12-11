@@ -1,4 +1,5 @@
-# Deploy automatico di MarketPlusFID su Firebase (Hosting + regole Firestore)
+# Deploy automatico di MarketPlusFID su Firebase Hosting.
+# Le regole Firestore sono escluse di proposito: si pubblicano solo a mano (vedi CLAUDE.md).
 # Parte a ogni push su main (anche quando unisci una PR) oppure a mano da GitHub > Actions.
 # Richiede il secret FIREBASE_SERVICE_ACCOUNT (JSON di un service account Google Cloud).
 
@@ -39,7 +40,7 @@ jobs:
       - name: Deploy su Firebase
         run: >
           npx --yes firebase-tools deploy
-          --only hosting,firestore:rules
+          --only hosting
           --project "$FIREBASE_PROJECT"
           --non-interactive
           --message "GitHub Actions ${GITHUB_SHA::7}"
