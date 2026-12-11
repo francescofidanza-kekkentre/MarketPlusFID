@@ -11,6 +11,7 @@
       "**/.firebase/**",
       "**/.git/**",
       ".github/**",
+      ".vscode/**",
       "**/gha-creds-*.json",
       "**/marketpulsepro-682ff-*.json",
       "**/node_modules/**",

@@ -21,7 +21,9 @@ There is no package.json, bundler or test suite. Files are served as they are. `
    - that every file changed since HEAD has a new `?v=` version
    - that the guide copy embedded in `app.js` matches `ISTRUZIONI.md`
    - that everything synced to Firestore is allowed by `firestore.rules`
-3. **Deploy only when the user asks for it in chat.** Never deploy on your own initiative. The live site is https://marketpulsepro-682ff.web.app/.
+3. **Deploy only when the user asks for it in chat.** Never deploy on your own initiative. **A push to `main` is a deploy**: it publishes both live sites (see Deployment), so never push without an explicit request. The user normally commits and pushes themselves.
+   - Firebase Hosting: https://marketpulsepro-682ff.web.app/
+   - GitHub Pages: https://francescofidanza-kekkentre.github.io/MarketPlusFID/
 4. **Never start background scripts or watchers**, for example to monitor Git or `origin/main`.
 
 ## Commands
@@ -29,7 +31,7 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 - **Consistency and syntax checks:** `python3 tools/check.py`. It exits with code 1 on failure and needs `node` on the PATH.
 - **Run locally (with the API proxy):** `python3 server.py`. It uses only the standard library and binds the first free port among 8080, 8000, 5000, 3000. At startup it refreshes every cached history.
 - **Refresh the history cache only:** `python3 server.py --sync` (or `--update`)
-- **Deploy to Firebase Hosting (only on request):** `npx --yes firebase-tools deploy --only hosting --project marketpulsepro-682ff`. This is also the default VS Code build task.
+- **Deploy to Firebase Hosting by hand (only on request; normally a push to `main` does it):** `npx --yes firebase-tools deploy --only hosting --project marketpulsepro-682ff`. This is also the default VS Code build task.
 - **Deploy Firestore rules (only on request):** `npx --yes firebase-tools deploy --only firestore:rules --project marketpulsepro-682ff`
 
 ## Architecture
@@ -64,4 +66,18 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 - **Before changing behavior,** read the relevant section to see how the feature is meant to work.
 - **Embedded copy:** `app.js` keeps a full copy of the guide in `HELP_GUIDE_FULL_MD`, used as an offline fallback (and the fetched file is used only if it contains `## 1.`). Whenever you edit `ISTRUZIONI.md`, update that copy too. `tools/check.py` fails if they differ.
 
-**Hosting:** `firebase.json` serves the repo root and ignores dotfiles, `server.py`, `README.md`, `GEMINI.md`, `CLAUDE.md`, `tools/`, `firestore.rules` and the cache. Any new file at the root gets deployed unless you add it to `ignore`.
+**Hosting:** `firebase.json` serves the repo root and ignores dotfiles, `.github/`, `.vscode/`, service-account key files, `server.py`, `README.md`, `GEMINI.md`, `CLAUDE.md`, `tools/`, `firestore.rules` and the cache. Any new file at the root gets deployed unless you add it to `ignore`. The `**/.*` pattern does not cover files inside a dot-directory, so list such directories explicitly (as done for `.github/**` and `.vscode/**`).
+
+## Deployment
+
+A push to `main` updates two independent sites:
+- **Firebase Hosting**, through `.github/workflows/firebase-deploy.yml`. It can also be started by hand from GitHub > Actions.
+- **GitHub Pages**, built by GitHub from the root of `main`. It does not use the `firebase.json` ignore list or headers.
+
+Both sites share the same Firestore data, so an outdated copy on one can write old data back for the other. After a deploy, check that both serve the new `?v=` versions.
+
+**Rules for the workflow:**
+- **Hosting only.** Do not add `firestore:rules` to `--only`: the rules in this repo are stricter than the deployed ones and are published by hand, on request.
+- **Keep credentials out of the workspace.** The workspace is the folder that gets published, and the repo and its Actions logs are public. The key is written to `$RUNNER_TEMP`. Do not use `google-github-actions/auth` with its default settings: it writes `gha-creds-*.json` into the workspace, and on 2026-12-11 that put a private key online (since revoked).
+- **Keep the private-key check** that runs before the deploy command.
+- The `FIREBASE_SERVICE_ACCOUNT` secret holds the JSON key of the `hosting-deploy` service account, whose only role is `roles/firebasehosting.admin`. Do not give it broader roles.
