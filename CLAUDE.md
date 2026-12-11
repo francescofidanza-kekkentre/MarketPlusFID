@@ -21,9 +21,9 @@ There is no package.json, bundler or test suite. Files are served as they are. `
    - that every file changed since HEAD has a new `?v=` version
    - that the guide copy embedded in `app.js` matches `ISTRUZIONI.md`
    - that everything synced to Firestore is allowed by `firestore.rules`
-3. **Deploy only when the user asks for it in chat.** Never deploy on your own initiative. **A push to `main` is a deploy**: it publishes both live sites (see Deployment), so never push without an explicit request. The user normally commits and pushes themselves.
-   - Firebase Hosting: https://marketpulsepro-682ff.web.app/
-   - GitHub Pages: https://francescofidanza-kekkentre.github.io/MarketPlusFID/
+3. **Deploy only when the user asks for it in chat.** Never deploy on your own initiative. The user always commits and pushes themselves: never push. **A push to `main` publishes the test site** (see Deployment).
+   - Stable site, Firebase Hosting: https://marketpulsepro-682ff.web.app/
+   - Test site, GitHub Pages: https://francescofidanza-kekkentre.github.io/MarketPlusFID/
 4. **Never start background scripts or watchers**, for example to monitor Git or `origin/main`.
 
 ## Commands
@@ -31,7 +31,8 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 - **Consistency and syntax checks:** `python3 tools/check.py`. It exits with code 1 on failure and needs `node` on the PATH.
 - **Run locally (with the API proxy):** `python3 server.py`. It uses only the standard library and binds the first free port among 8080, 8000, 5000, 3000. At startup it refreshes every cached history.
 - **Refresh the history cache only:** `python3 server.py --sync` (or `--update`)
-- **Deploy to Firebase Hosting by hand (only on request; normally a push to `main` does it):** `npx --yes firebase-tools deploy --only hosting --project marketpulsepro-682ff`. This is also the default VS Code build task.
+- **Deploy to Firebase Hosting (only on request):** `gh workflow run firebase-deploy.yml`. It publishes what is on `main`, so the same version already tested on GitHub Pages.
+- **Deploy to Firebase Hosting from the local folder (only on request):** `npx --yes firebase-tools deploy --only hosting --project marketpulsepro-682ff`. This is also the default VS Code build task. It publishes local files, including uncommitted changes.
 - **Deploy Firestore rules (only on request):** `npx --yes firebase-tools deploy --only firestore:rules --project marketpulsepro-682ff`
 
 ## Architecture
@@ -70,11 +71,11 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 
 ## Deployment
 
-A push to `main` updates two independent sites:
-- **Firebase Hosting**, through `.github/workflows/firebase-deploy.yml`. It can also be started by hand from GitHub > Actions.
-- **GitHub Pages**, built by GitHub from the root of `main`. It does not use the `firebase.json` ignore list or headers.
+There are two independent sites, published in two steps:
+1. **GitHub Pages is the test site.** GitHub rebuilds it from the root of `main` on every push. It does not use the `firebase.json` ignore list or headers.
+2. **Firebase Hosting is the stable site.** `.github/workflows/firebase-deploy.yml` publishes it only when started by hand (GitHub > Actions > Deploy Firebase > Run workflow, or `gh workflow run firebase-deploy.yml`), once the user has tested the change on GitHub Pages. Do not add a `push` trigger back.
 
-Both sites share the same Firestore data, so an outdated copy on one can write old data back for the other. After a deploy, check that both serve the new `?v=` versions.
+**Both sites share the same Firestore data.** Signing in on the test site changes the user's real portfolios, and different versions can overwrite each other's data. Recommend testing signed out or with a second account, and a backup export before risky changes. After a deploy, check that the site serves the new `?v=` versions.
 
 **Rules for the workflow:**
 - **Hosting only.** Do not add `firestore:rules` to `--only`: the rules in this repo are stricter than the deployed ones and are published by hand, on request.

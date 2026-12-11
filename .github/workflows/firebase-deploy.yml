@@ -1,13 +1,12 @@
-# Deploy automatico di MarketPlusFID su Firebase Hosting.
+# Pubblica MarketPlusFID su Firebase Hosting (sito stabile).
 # Le regole Firestore sono escluse di proposito: si pubblicano solo a mano (vedi CLAUDE.md).
-# Parte a ogni push su main (anche quando unisci una PR) oppure a mano da GitHub > Actions.
+# Parte solo a mano: GitHub > Actions > Deploy Firebase > Run workflow, oppure `gh workflow run firebase-deploy.yml`.
+# Il push su main aggiorna solo GitHub Pages, usato come sito di prova.
 # Richiede il secret FIREBASE_SERVICE_ACCOUNT (JSON di un service account Google Cloud).
 
 name: Deploy Firebase
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
