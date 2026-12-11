@@ -31,8 +31,8 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 - **Consistency and syntax checks:** `python3 tools/check.py`. It exits with code 1 on failure and needs `node` on the PATH.
 - **Run locally (with the API proxy):** `python3 server.py`. It uses only the standard library and binds the first free port among 8080, 8000, 5000, 3000. At startup it refreshes every cached history.
 - **Refresh the history cache only:** `python3 server.py --sync` (or `--update`)
-- **Deploy to Firebase Hosting (only on request):** `gh workflow run firebase-deploy.yml`. It publishes what is on `main`, so the same version already tested on GitHub Pages.
-- **Deploy to Firebase Hosting from the local folder (only on request):** `npx --yes firebase-tools deploy --only hosting --project marketpulsepro-682ff`. This is also the default VS Code build task. It publishes local files, including uncommitted changes.
+- **Deploy to Firebase Hosting (only on request):** `gh workflow run firebase-deploy.yml`. It always publishes the pushed `senza-gemini` branch, whichever branch it is started from. This is also the default VS Code build task.
+- **Do not deploy Hosting from the local folder** with `firebase-tools deploy --only hosting`: from `main` it would put Gemini back on the public site.
 - **Deploy Firestore rules (only on request):** `npx --yes firebase-tools deploy --only firestore:rules --project marketpulsepro-682ff`
 
 ## Architecture
@@ -73,7 +73,12 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 
 There are two independent sites, published in two steps:
 1. **GitHub Pages is the test site.** GitHub rebuilds it from the root of `main` on every push. It does not use the `firebase.json` ignore list or headers.
-2. **Firebase Hosting is the stable site.** `.github/workflows/firebase-deploy.yml` publishes it only when started by hand (GitHub > Actions > Deploy Firebase > Run workflow, or `gh workflow run firebase-deploy.yml`), once the user has tested the change on GitHub Pages. Do not add a `push` trigger back.
+2. **Firebase Hosting is the stable site, open to other people.** `.github/workflows/firebase-deploy.yml` publishes it only when started by hand (GitHub > Actions > Deploy Firebase > Run workflow, or `gh workflow run firebase-deploy.yml`), and always from the `senza-gemini` branch. Do not add a `push` trigger back.
+
+**Branches:**
+- `main` is the development version, with Gemini.
+- `senza-gemini` is the public version. Gemini is off so that other people do not spend the owner's API credit: `GEMINI_ENABLED = false` in both `app.js` and `firebase-sync.js`, and no Gemini buttons or texts. The workflow stops if either flag is missing.
+- **To release:** test on GitHub Pages, merge `main` into `senza-gemini` (never the other way round), keep Gemini off, gate any new Gemini feature behind the flag, and give every changed file a `?v=` number higher than the one on both branches. Then the user commits, pushes and starts the workflow.
 
 **Both sites share the same Firestore data.** Signing in on the test site changes the user's real portfolios, and different versions can overwrite each other's data. Recommend testing signed out or with a second account, and a backup export before risky changes. After a deploy, check that the site serves the new `?v=` versions.
 

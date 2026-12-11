@@ -1,6 +1,8 @@
 # Pubblica MarketPlusFID su Firebase Hosting (sito stabile).
 # Le regole Firestore sono escluse di proposito: si pubblicano solo a mano (vedi CLAUDE.md).
 # Parte solo a mano: GitHub > Actions > Deploy Firebase > Run workflow, oppure `gh workflow run firebase-deploy.yml`.
+# Pubblica SEMPRE il branch senza-gemini, da qualunque branch venga avviato: il sito stabile è aperto a tutti
+# e non deve consumare il credito Gemini del proprietario.
 # Il push su main aggiorna solo GitHub Pages, usato come sito di prova.
 # Richiede il secret FIREBASE_SERVICE_ACCOUNT (JSON di un service account Google Cloud).
 
@@ -25,11 +27,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: senza-gemini
 
       - name: Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Verifica che Gemini sia disattivato
+        run: |
+          for f in app.js firebase-sync.js; do
+            if ! grep -qE '^const GEMINI_ENABLED = false;' "$f"; then
+              echo "::error::In $f Gemini non risulta disattivato: deploy annullato"
+              exit 1
+            fi
+          done
 
       # La chiave va scritta in RUNNER_TEMP, mai nella cartella del progetto: quella cartella viene pubblicata.
       # Per questo non si usa google-github-actions/auth, che crea gha-creds-*.json nel workspace.
@@ -55,4 +68,4 @@ jobs:
             --only hosting \
             --project "$FIREBASE_PROJECT" \
             --non-interactive \
-            --message "GitHub Actions ${GITHUB_SHA::7}"
+            --message "GitHub Actions senza-gemini $(git rev-parse --short HEAD)"

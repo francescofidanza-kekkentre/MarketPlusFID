@@ -2,9 +2,9 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "🚀 Deploy su Firebase Hosting",
+      "label": "🚀 Deploy su Firebase Hosting (branch senza-gemini)",
       "type": "shell",
-      "command": "npx --yes firebase-tools deploy --only hosting --project marketpulsepro-682ff",
+      "command": "gh workflow run firebase-deploy.yml",
       "group": {
         "kind": "build",
         "isDefault": true
