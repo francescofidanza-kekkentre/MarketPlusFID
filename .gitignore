@@ -1,2 +1,6 @@
 # Cache locale del deploy Firebase (riscritta a ogni deploy)
 .firebase/
+
+# Chiavi di service account
+gha-creds-*.json
+marketpulsepro-682ff-*.json

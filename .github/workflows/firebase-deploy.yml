@@ -32,15 +32,28 @@ jobs:
         with:
           node-version: 22
 
-      - name: Autenticazione Google Cloud
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-
+      # La chiave va scritta in RUNNER_TEMP, mai nella cartella del progetto: quella cartella viene pubblicata.
+      # Per questo non si usa google-github-actions/auth, che crea gha-creds-*.json nel workspace.
       - name: Deploy su Firebase
-        run: >
-          npx --yes firebase-tools deploy
-          --only hosting
-          --project "$FIREBASE_PROJECT"
-          --non-interactive
-          --message "GitHub Actions ${GITHUB_SHA::7}"
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::Manca il secret FIREBASE_SERVICE_ACCOUNT"
+            exit 1
+          fi
+          umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-sa.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          unset FIREBASE_SERVICE_ACCOUNT
+          if grep -rlE --exclude-dir=.git 'BEGIN (RSA )?PRIVATE KEY-----.{20}' .; then
+            echo "::error::Trovata una chiave privata nella cartella da pubblicare: deploy annullato"
+            exit 1
+          fi
+          npx --yes firebase-tools deploy \
+            --only hosting \
+            --project "$FIREBASE_PROJECT" \
+            --non-interactive \
+            --message "GitHub Actions ${GITHUB_SHA::7}"
