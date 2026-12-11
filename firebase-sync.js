@@ -391,6 +391,57 @@ function parseGeminiJsonText(rawText) {
   return JSON.parse(cleaned);
 }
 
+// Nomi leggibili delle metriche avanzate: Gemini riceve questi al posto dei nomi interni,
+// altrimenti li ricopia nel testo mostrato all'utente (es. "annVol", "volRegime").
+const METRIC_LABELS = {
+  sma50: 'media a 50 sedute',
+  sma200: 'media a 200 sedute',
+  priceVsSma50Pct: 'distanza % dalla media a 50 sedute',
+  ret1YPct: 'rendimento % a 1 anno',
+  upDaysPct: '% di sedute positive nelle ultime 60',
+  priceVsSma200Pct: 'distanza % dalla media a 200 sedute',
+  goldenCross: 'media a 50 sedute sopra la media a 200',
+  adx14: 'ADX',
+  plusDI: '+DI',
+  minusDI: '−DI',
+  momentum12_1Pct: 'rendimento % da 12 a 1 mese fa',
+  annVolPct: 'volatilità annua %',
+  volRegime: 'rapporto tra volatilità recente e annua',
+  atr14: 'ATR',
+  atrPct: 'escursione media giornaliera %',
+  maxDrawdownPct: 'ribasso massimo % nell\'ultimo anno',
+  currentDrawdownPct: 'ribasso attuale % dal massimo dell\'anno',
+  var95Pct: 'perdita giornaliera % al 95% (VaR)',
+  cvar95Pct: 'perdita media % nei giorni peggiori (CVaR)',
+  sortino: 'indice di Sortino',
+  calmar: 'indice di Calmar',
+  upVolumeSharePct: 'quota % di volumi nelle sedute in rialzo',
+  dailyBars: 'sedute analizzate'
+};
+
+const GEMINI_PLAIN_TEXT_RULE = 'LINGUAGGIO: scrivi per un lettore non tecnico. Nei testi non citare mai i nomi dei campi del JSON (es. parole come "pnlPct" o "buyPrice"): usa sempre l\'espressione italiana corrispondente, es. "guadagno", "prezzo medio di acquisto".';
+
+function withReadableMetrics(context) {
+  if (!context || !context.advancedMetrics) return context;
+  const { advancedMetrics, ...rest } = context;
+  const metricheAvanzate = {};
+  for (const [key, value] of Object.entries(advancedMetrics)) {
+    metricheAvanzate[METRIC_LABELS[key] || key] = value;
+  }
+  return { ...rest, metricheAvanzate };
+}
+
+// Rete di sicurezza: se un nome interno compare comunque nel testo, lo traduce ("annVolPct" o "annVol")
+function replaceMetricCodes(text) {
+  let out = text;
+  for (const [key, label] of Object.entries(METRIC_LABELS)) {
+    if (!/[a-z][A-Z]|\d/.test(key)) continue; // sortino e calmar sono già parole leggibili
+    const base = key.replace(/Pct$/, '');
+    out = out.replace(new RegExp(`\\b${base}(Pct)?\\b`, 'g'), label.replace(/ %/g, ''));
+  }
+  return out;
+}
+
 /**
  * Valuta la composizione del portafoglio tramite Firebase AI Logic (Gemini Developer API)
  * con risposta JSON strutturata. In caso di errore restituisce { ok: false, error }.
@@ -442,6 +493,7 @@ export async function analyzePortfolioWithGemini(portfolioContext) {
       'Sei un analista finanziario quantitativo. Rispondi in italiano chiaro, conciso e professionale.',
       'Analizza questo portafoglio (pesi percentuali già calcolati, non inventare numeri diversi):',
       JSON.stringify(portfolioContext),
+      GEMINI_PLAIN_TEXT_RULE,
       'Valuta rigorosamente:',
       '1) Sovrapposizioni tra azioni singole, ETF (anche look-through su indici/settori come S&P 500, Nasdaq 100, MSCI World, Semiconduttori, FTSE MIB) e certificati (sottostante diretto o worst-of). Se non ci sono sovrapposizioni, restituisci overlaps: [].',
       '2) Sbilanciamento verso un comparto/settore o area geografica.',
@@ -510,8 +562,9 @@ export async function analyzeAssetWithGemini(assetContext) {
     const prompt = [
       'Sei un analista finanziario. Rispondi in italiano chiaro, sintetico e oggettivo.',
       'Basati esclusivamente sui dati tecnici, fondamentali e di portafoglio forniti (senza inventare prezzi o quote):',
-      JSON.stringify(assetContext),
-      'Se presente `advancedMetrics` (calcolato su barre giornaliere): `priceVsSma200Pct` = distanza % dalla media a 200 sedute, `goldenCross` = media 50 sopra la 200, `adx14` con `plusDI`/`minusDI` = forza e direzione del trend, `momentum12_1Pct` = rendimento da 12 a 1 mese fa, `annVolPct` e `volRegime` = volatilità annua e rapporto volatilità recente/annua, `atrPct` = escursione media giornaliera, `maxDrawdownPct`/`currentDrawdownPct` = ribasso massimo e attuale sull\'anno, `var95Pct`/`cvar95Pct` = perdita giornaliera al 95% e perdita media oltre tale soglia, `sortino`/`calmar` = rendimento corretto per il rischio, `upVolumeSharePct` = quota di volumi nelle sedute in rialzo. Usa queste metriche per motivare il giudizio su trend di lungo periodo e rischio.',
+      JSON.stringify(withReadableMetrics(assetContext)),
+      'Se presente `metricheAvanzate` (calcolate su barre giornaliere), usale per motivare il giudizio su trend di lungo periodo e rischio. ADX misura la forza del trend, +DI e −DI la direzione; un rapporto di volatilità sopra 1 indica che la volatilità recente è più alta di quella annua; Sortino e Calmar sono rendimenti corretti per il rischio.',
+      GEMINI_PLAIN_TEXT_RULE,
       ...modeInstructions
     ].join('\n');
 
@@ -522,6 +575,7 @@ export async function analyzeAssetWithGemini(assetContext) {
       throw new Error(`Risposta Gemini vuota (${reason})`);
     }
     const parsed = parseGeminiJsonText(text);
+    if (parsed && typeof parsed.narrative === 'string') parsed.narrative = replaceMetricCodes(parsed.narrative);
     return { ok: true, model: GEMINI_MODEL_NAME, data: parsed };
   } catch (err) {
     console.warn('[Firebase AI Logic] Fallback locale asset:', err);

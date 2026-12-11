@@ -2697,6 +2697,7 @@ body {
 
 .ai-gemini-source-tag {
   display: inline-block;
+  align-self: flex-start; /* il riquadro è un flex verticale: senza, l'etichetta occupa tutta la larghezza */
   font-size: 0.65rem;
   font-weight: 700;
   color: #ddd6fe;
