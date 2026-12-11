@@ -110,7 +110,7 @@ export async function initFirebaseSync({ onAuthUpdate, onDataUpdate, getLocalSta
     initAppCheckIfConfigured(config);
     auth = getAuth(app);
     db = getFirestore(app);
-    if (getAI && GoogleAIBackend) {
+    if (GEMINI_ENABLED && getAI && GoogleAIBackend) {
       try {
         aiInstance = getAI(app, { backend: new GoogleAIBackend() });
       } catch (aiErr) {
@@ -361,9 +361,12 @@ export function getCurrentUser() {
   return currentUser;
 }
 
+// Versione pubblica (branch senza-gemini): nessuna chiamata a Gemini. Vedi anche GEMINI_ENABLED in app.js.
+const GEMINI_ENABLED = false;
 const GEMINI_MODEL_NAME = 'gemini-3.8-flash';
 
 async function ensureFirebaseAiReady() {
+  if (!GEMINI_ENABLED) throw new Error('Analisi Gemini non disponibile in questa versione');
   if (aiInstance) return aiInstance;
   const config = getFirebaseConfig();
   if (!config || !config.apiKey || !config.projectId) {

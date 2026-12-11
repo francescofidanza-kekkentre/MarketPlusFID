@@ -364,7 +364,7 @@ let isRemoteUpdateInProgress = false;
 async function getFirebaseModule() {
   if (FirebaseModule) return FirebaseModule;
   try {
-    FirebaseModule = await import('./firebase-sync.js?v=70');
+    FirebaseModule = await import('./firebase-sync.js?v=71');
     return FirebaseModule;
   } catch (err) {
     console.warn('[MarketPulse] Firebase sync module could not be loaded:', err);
@@ -2403,6 +2403,10 @@ function evaluatePortfolioCompositionAi(portfolioAssets, totalCurrentValueEur) {
   };
 }
 
+// Versione pubblica (branch senza-gemini): Gemini è disattivato per non consumare il credito API del proprietario.
+// Va tenuto allineato a GEMINI_ENABLED in firebase-sync.js.
+const GEMINI_ENABLED = false;
+
 const GeminiHybridState = {
   portfolio: { key: null, data: null, model: null, loading: false, error: null },
   assets: {}, // keyed by `${symbol}_${timeframe}`
@@ -2428,6 +2432,7 @@ function getPortfolioCacheKey(portfolioAssets, totalCurrentValueEur) {
 }
 
 async function runGeminiPortfolioEvaluation() {
+  if (!GEMINI_ENABLED) return;
   if (GeminiHybridState.portfolio.loading) return;
   const entries = getPortfolioAssetsWithPos();
 
@@ -2707,6 +2712,7 @@ function refreshSelectedAssetAiEvaluation() {
 }
 
 async function runGeminiAssetEvaluation() {
+  if (!GEMINI_ENABLED) return;
   const asset = AppState.selectedAsset;
   if (!asset) return;
   const btn = document.getElementById('btnGeminiAssetEval');
@@ -2934,16 +2940,16 @@ function renderPortfolioAiAnalysisSection() {
         <div class="port-ai-comp-header">
           <span class="port-ai-comp-title">
             <span class="ai-spark-icon">✦</span>
-            ${hasGemini ? `Piano Gemini: ${escapePortfolioHtml(activePf.name)}` : `Progetta Portafoglio con Gemini`}
+            ${hasGemini ? `Piano Gemini: ${escapePortfolioHtml(activePf.name)}` : (GEMINI_ENABLED ? `Progetta Portafoglio con Gemini` : `Profilo Portafoglio: ${escapePortfolioHtml(activePf.name)}`)}
           </span>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <span class="port-profile-chip">📊 ${escapePortfolioHtml(formatPortfolioCompositionLabel(activePf.composition))}</span>
             <span class="port-profile-chip">⏱ ${escapePortfolioHtml(activePf.horizon || '>12 MESI')}</span>
             <span class="port-profile-chip">💰 € ${(activePf.budgetEur || 2000).toLocaleString('it-IT')}</span>
             <span class="port-profile-chip">🛡️ ${escapePortfolioHtml(formatPortfolioRiskLabel(activePf.riskProfile))}</span>
-            <button type="button" class="ai-gemini-btn" id="btnGeminiPortfolioEval" ${isGemLoading ? 'disabled' : ''}>
+            ${GEMINI_ENABLED ? `<button type="button" class="ai-gemini-btn" id="btnGeminiPortfolioEval" ${isGemLoading ? 'disabled' : ''}>
               ${isGemLoading ? '⏳ Gemini...' : (hasGemini ? '✦ Aggiorna' : '✦ Progetta con Gemini')}
-            </button>
+            </button>` : ''}
           </div>
         </div>
         ${isGemLoading ? `
@@ -2971,7 +2977,9 @@ function renderPortfolioAiAnalysisSection() {
           </div>
         ` : `
           <div class="port-ai-comp-text" style="margin-top:6px;">
-            Portafoglio ancora vuoto. Premi <strong>✦ Progetta con Gemini</strong> per ottenere una proposta di allocazione su misura per <strong>${escapePortfolioHtml(formatPortfolioCompositionLabel(activePf.composition))}</strong> (${escapePortfolioHtml(activePf.horizon || '>12 MESI')}) con i 3 migliori asset da inserire.
+            ${GEMINI_ENABLED
+              ? `Portafoglio ancora vuoto. Premi <strong>✦ Progetta con Gemini</strong> per ottenere una proposta di allocazione su misura per <strong>${escapePortfolioHtml(formatPortfolioCompositionLabel(activePf.composition))}</strong> (${escapePortfolioHtml(activePf.horizon || '>12 MESI')}) con i 3 migliori asset da inserire.`
+              : 'Portafoglio ancora vuoto. Aggiungi la prima posizione per vedere qui la valutazione della composizione: sovrapposizioni tra titoli e bilanciamento per comparto.'}
           </div>
         `)}
         ${gemError ? `
@@ -3024,9 +3032,9 @@ function renderPortfolioAiAnalysisSection() {
           ${hasGemini ? 'Valutazione Gemini Composizione Portafoglio' : 'Valutazione IA Composizione Portafoglio'}
         </span>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" class="ai-gemini-btn" id="btnGeminiPortfolioEval" ${isGemLoading ? 'disabled' : ''} title="Analisi approfondita tramite Firebase AI Logic (Gemini)">
+          ${GEMINI_ENABLED ? `<button type="button" class="ai-gemini-btn" id="btnGeminiPortfolioEval" ${isGemLoading ? 'disabled' : ''} title="Analisi approfondita tramite Firebase AI Logic (Gemini)">
             ${isGemLoading ? '⏳ Gemini...' : (hasGemini ? '✦ Aggiorna' : '✦ Gemini')}
-          </button>
+          </button>` : ''}
           <span class="port-ai-comp-badge ${effectiveBadge.cls}">${effectiveBadge.label}</span>
         </div>
       </div>
@@ -6399,7 +6407,7 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
       narrativeEl.innerHTML =
         `<div>⏳ <strong>Titolo recente (< 1 mese di storico):</strong> i dati di borsa disponibili partono dal <strong>${maturity.listingDate}</strong> (<strong>${maturity.daysOnMarket} giorni</strong>, ${maturity.barsCount} sedute). Per assenza di dati superiori a un mese non vengono proposte valutazioni di acquisto o vendita.</div>` +
         `<div>📈 <strong>Andamento dalla quotazione:</strong> il titolo è passato da <strong>${formatCurrency(maturity.firstPrice, asset)}</strong> all'attuale <strong>${formatCurrency(maturity.currentPrice, asset)}</strong> (<strong>${fmtSignedPctYoung(maturity.sinceListingPct)}</strong>), muovendosi tra un minimo di <strong>${formatCurrency(maturity.periodLow, asset)}</strong> e un massimo di <strong>${formatCurrency(maturity.periodHigh, asset)}</strong> (ampiezza <strong>${maturity.rangeAmplitudePct.toFixed(1)}%</strong>, ribasso massimo dal picco <strong>-${maturity.maxDrawdownPct.toFixed(1)}%</strong>).</div>` +
-        `<div>ℹ️ <strong>Sintesi statica:</strong> comportamento iniziale <strong>${maturity.trendLabel}</strong>. Puoi cliccare su <strong>✦ Gemini</strong> per leggere un commento descrittivo dedicato all'andamento dal debutto in borsa.</div>`;
+        `<div>ℹ️ <strong>Sintesi statica:</strong> comportamento iniziale <strong>${maturity.trendLabel}</strong>.${GEMINI_ENABLED ? " Puoi cliccare su <strong>✦ Gemini</strong> per leggere un commento descrittivo dedicato all'andamento dal debutto in borsa." : ''}</div>`;
     } else {
       narrativeEl.innerHTML =
         `<div>⏳ <strong>Titolo recente (< 1 mese di storico):</strong> non sono ancora presenti dati storici sufficienti per questo asset. Non vengono formulate valutazioni operative di acquisto o vendita.</div>`;
@@ -10730,7 +10738,7 @@ La scheda **Valutazione IA: Conviene Investire?** elabora in tempo reale i dati 
 - **Badge Verdetto e Livello di Rischio**: riassume l'orientamento (*es. Acquisto, Accumulo Graduale, Neutro, Cautela*) e la fascia di volatilità (*Basso, Moderato, Alto*).
 - **Riepilogo Operativo**: spiega in linguaggio chiaro **perché può convenire**, **a cosa fare attenzione** e **cosa fare** in conclusione.
 - **Livelli Operativi Suggeriti**: mostra i prezzi indicativi di **Ingresso**, **Stop Loss** e **Target** con il relativo rapporto Rischio/Rendimento. Lo **Stop Loss** tiene conto dell'escursione media giornaliera (ATR): se il supporto è troppo vicino al prezzo, lo stop viene allargato a 2 ATR (entro il 12%) per non uscire sul normale rumore di mercato. Il **Target** è limitato a 3 volte il rischio (R/R massimo \`1 : 3\`), così un massimo lontano non diventa un obiettivo irrealistico.
-- **🔬 Metriche Avanzate** (calcolate sul dispositivo dai prezzi giornalieri, anche senza Gemini; la sezione si apre e chiude cliccando sul titolo):
+- **🔬 Metriche Avanzate** (calcolate sul dispositivo dai prezzi giornalieri; la sezione si apre e chiude cliccando sul titolo):
   - **Trend lungo (media 200 sedute)**: distanza % del prezzo dalla media a 200 sedute e stato *golden cross* / *death cross* (media 50 sopra o sotto la 200).
   - **Forza del trend (ADX 14)**: sopra **\`25\`** il trend è forte; **+DI / −DI** indicano se la spinta è rialzista o ribassista.
   - **Momentum 12-1 mesi**: rendimento da 12 mesi fa a 1 mese fa, escludendo l'ultimo mese più rumoroso.

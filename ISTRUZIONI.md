@@ -53,7 +53,7 @@ La scheda **Valutazione IA: Conviene Investire?** elabora in tempo reale i dati 
 - **Badge Verdetto e Livello di Rischio**: riassume l'orientamento (*es. Acquisto, Accumulo Graduale, Neutro, Cautela*) e la fascia di volatilità (*Basso, Moderato, Alto*).
 - **Riepilogo Operativo**: spiega in linguaggio chiaro **perché può convenire**, **a cosa fare attenzione** e **cosa fare** in conclusione.
 - **Livelli Operativi Suggeriti**: mostra i prezzi indicativi di **Ingresso**, **Stop Loss** e **Target** con il relativo rapporto Rischio/Rendimento. Lo **Stop Loss** tiene conto dell'escursione media giornaliera (ATR): se il supporto è troppo vicino al prezzo, lo stop viene allargato a 2 ATR (entro il 12%) per non uscire sul normale rumore di mercato. Il **Target** è limitato a 3 volte il rischio (R/R massimo `1 : 3`), così un massimo lontano non diventa un obiettivo irrealistico.
-- **🔬 Metriche Avanzate** (calcolate sul dispositivo dai prezzi giornalieri, anche senza Gemini; la sezione si apre e chiude cliccando sul titolo):
+- **🔬 Metriche Avanzate** (calcolate sul dispositivo dai prezzi giornalieri; la sezione si apre e chiude cliccando sul titolo):
   - **Trend lungo (media 200 sedute)**: distanza % del prezzo dalla media a 200 sedute e stato *golden cross* / *death cross* (media 50 sopra o sotto la 200).
   - **Forza del trend (ADX 14)**: sopra **`25`** il trend è forte; **+DI / −DI** indicano se la spinta è rialzista o ribassista.
   - **Momentum 12-1 mesi**: rendimento da 12 mesi fa a 1 mese fa, escludendo l'ultimo mese più rumoroso.
