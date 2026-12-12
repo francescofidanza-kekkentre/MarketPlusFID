@@ -364,7 +364,7 @@ let isRemoteUpdateInProgress = false;
 async function getFirebaseModule() {
   if (FirebaseModule) return FirebaseModule;
   try {
-    FirebaseModule = await import('./firebase-sync.js?v=73');
+    FirebaseModule = await import('./firebase-sync.js?v=74');
     return FirebaseModule;
   } catch (err) {
     console.warn('[MarketPulse] Firebase sync module could not be loaded:', err);
@@ -1437,7 +1437,8 @@ async function fetchCnbcBatchQuotesDirect(stockAssets) {
 }
 
 // Native CORS-enabled historical & incremental OHLCV fetcher for Stocks & ETFs (0 API keys, 0 proxies)
-async function fetchCnbcBarsDirect(asset, barType = '1D', isIncremental = false, existingBars = null) {
+// options.readOnly: non aggiorna la quotazione dell'asset e non salva la watchlist (usato per l'analisi del mercato)
+async function fetchCnbcBarsDirect(asset, barType = '1D', isIncremental = false, existingBars = null, options = {}) {
   try {
     const cnbcSym = getCnbcSymbol(asset);
     const now = new Date();
@@ -1484,7 +1485,9 @@ async function fetchCnbcBarsDirect(asset, barType = '1D', isIncremental = false,
       }
     }
 
-    if (parsed.length > 0 && barType === '1D' && asset.price == null) {
+    if (options.readOnly) {
+      // nessun effetto collaterale
+    } else if (parsed.length > 0 && barType === '1D' && asset.price == null) {
       syncAssetQuoteFromBars(asset, parsed);
       saveAssetsToStorage();
     } else if (parsed.length > 0 && asset.price != null) {
@@ -2168,6 +2171,10 @@ function getAssetCompartmentInfo(asset) {
   }
 
   const text = `${asset.name || ''} ${certData.underlying || ''} ${asset.sector || ''}`.toLowerCase();
+  // Prima dei settori generici: "Corp Bond ex-Financials" è un fondo obbligazionario, non una banca
+  if (asset.type === 'bond' || /btp|bund|treasury|obbligazion|govt bond|corp bond|government bond|aggregate bond|overnight rate|monetario/.test(text)) {
+    return { sector: 'Obbligazionario / Titoli di Stato', techWeight: 0, isBroadIndex: false };
+  }
   if (/semicond|chip|tech|software|cloud|cyber|ai |nasdaq|nvidia|apple|microsoft|alphabet|meta|asml/.test(text)) {
     return { sector: 'Tecnologia & Semiconduttori', techWeight: 0.9, isBroadIndex: false };
   }
@@ -2196,9 +2203,6 @@ function getAssetCompartmentInfo(asset) {
     return { sector: 'Indici Generali (USA / Global)', techWeight: 0.28, isBroadIndex: true };
   }
 
-  if (asset.type === 'bond' || /btp|bund|treasury|obbligazion|govt bond|corp bond/.test(text)) {
-    return { sector: 'Obbligazionario / Titoli di Stato', techWeight: 0, isBroadIndex: false };
-  }
   if (asset.type === 'etf') return { sector: 'ETF Tematico / Altro', techWeight: 0, isBroadIndex: false };
   if (asset.type === 'certificate') return { sector: 'Certificati Multi-Sottostante', techWeight: 0, isBroadIndex: false };
   return { sector: 'Azionario / Altro', techWeight: 0, isBroadIndex: false };
@@ -2430,6 +2434,10 @@ function getPortfolioCacheKey(portfolioAssets, totalCurrentValueEur) {
 async function runGeminiPortfolioEvaluation() {
   if (GeminiHybridState.portfolio.loading) return;
   const entries = getPortfolioAssetsWithPos();
+  // Fotografia presa prima delle attese: se l'utente cambia portafoglio durante il caricamento,
+  // profilo, titoli posseduti e candidati restano quelli del portafoglio analizzato.
+  const activePf = { ...getActivePortfolioObj() };
+  const heldSymbols = new Set(entries.map(e => String(e.asset.symbol).toUpperCase()));
 
   let totalEur = 0;
   entries.forEach(({ asset, pos }) => {
@@ -2467,11 +2475,26 @@ async function runGeminiPortfolioEvaluation() {
       };
     });
 
-    const activePf = getActivePortfolioObj();
+    // Candidati: il pool di mercato (migliori 5 per categoria tra i titoli non posseduti), lo stesso
+    // della proposta automatica. Si attende al massimo GEMINI_POOL_MAX_WAIT_MS; se il mercato non
+    // è raggiungibile si torna agli asset della watchlist.
+    const poolEntries = await getMarketPoolEntries(activePf, { excludeSymbols: heldSymbols, maxWaitMs: GEMINI_POOL_MAX_WAIT_MS }).catch(err => {
+      console.warn('[Gemini] Pool di mercato non disponibile:', err);
+      return [];
+    });
+    const allowedTypes = getLocalPlanCategories(activePf);
     const targetTypeMap = { azionario: 'stock', etf: 'etf', obbligazioni: 'bond', certificati: 'certificate', crypto: 'crypto' };
     const preferredType = targetTypeMap[String(activePf.composition || '').toLowerCase()] || null;
-    const availableCandidates = (AppState.assets || [])
-      .filter(a => !AppState.portfolio?.[a.symbol])
+    const availableCandidates = poolEntries.length > 0 ? poolEntries
+      .map(e => ({
+        symbol: e.asset.symbol,
+        name: e.asset.name,
+        type: e.asset.type,
+        rendimento1AnnoPct: e.metrics?.ret1YPct != null ? Number(e.metrics.ret1YPct.toFixed(1)) : null,
+        volatilitaAnnuaPct: e.metrics?.annVolPct != null ? Number(e.metrics.annVolPct.toFixed(1)) : null,
+        ribassoMassimoPct: e.metrics?.maxDrawdownPct != null ? Number(e.metrics.maxDrawdownPct.toFixed(1)) : null
+      })) : (AppState.assets || [])
+      .filter(a => !heldSymbols.has(String(a.symbol).toUpperCase()) && allowedTypes.includes(a.type))
       .sort((a, b) => {
         if (!preferredType) return 0;
         const aMatch = a.type === preferredType ? 0 : 1;
@@ -2498,6 +2521,7 @@ async function runGeminiPortfolioEvaluation() {
     });
 
     if (res && res.ok && res.data) {
+      attachPoolAssetsToSuggestions(res.data.recommendedAdditions, poolEntries);
       GeminiHybridState.portfolio = {
         key: cacheKey,
         data: res.data,
@@ -2877,6 +2901,10 @@ const LocalPlanState = { key: null, data: null, loading: false, progress: null, 
 const MARKET_POOL_STORAGE_KEY = 'mp_market_pool_v1';
 const MARKET_POOL_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const MARKET_POOL_SIZE = 5;
+const MARKET_POOL_RETRY_FAILED_MS = 30 * 60 * 1000; // uno strumento non scaricato si riprova dopo 30 minuti
+const MARKET_POOL_MIN_BARS = 60;
+const LOCAL_PLAN_POOL_MAX_WAIT_MS = 45000;
+const GEMINI_POOL_MAX_WAIT_MS = 15000;
 
 // Simboli in formato Yahoo; getCnbcSymbol li converte per CNBC (.MI -> -IT, .PA -> -FR, ...)
 const MARKET_UNIVERSE = {
@@ -2972,7 +3000,8 @@ const LOCAL_PLAN_SPLITS = {
   bilanciato: [60, 25, 15],
   aggressivo: [40, 35, 25]
 };
-const LOCAL_PLAN_TYPE_LABELS = { stock: 'Azione', etf: 'ETF', bond: 'Obbligazione', certificate: 'Certificato', crypto: 'Crypto' };
+// Nel pool la categoria "bond" contiene solo ETF obbligazionari
+const LOCAL_PLAN_TYPE_LABELS = { stock: 'Azione', etf: 'ETF', bond: 'ETF obbligazionario', certificate: 'Certificato', crypto: 'Crypto' };
 const LOCAL_PLAN_CATEGORY_LABELS = { stock: 'Azioni', etf: 'ETF', bond: 'Obbligazioni (ETF)', certificate: 'Certificati (watchlist)', crypto: 'Crypto' };
 
 function clampScore(v) {
@@ -2985,6 +3014,12 @@ function formatPlanPct(v, signed = false) {
   const s = Math.abs(rounded).toLocaleString('it-IT', { maximumFractionDigits: digits });
   if (!signed) return `${s}%`;
   return `${rounded > 0 ? '+' : (rounded < 0 ? '−' : '')}${s}%`;
+}
+
+// Colore coerente con il valore mostrato: un -0,04% arrotondato a 0% resta neutro
+function planPctClass(v) {
+  const shown = formatPlanPct(v, true);
+  return shown.startsWith('+') ? 'up' : (shown.startsWith('−') ? 'down' : '');
 }
 
 // Categorie da analizzare per un profilo. In Misto dipendono dal rischio:
@@ -3022,9 +3057,23 @@ function loadMarketPoolCache() {
   }
 }
 
+// Unisce alla cache salvata solo le voci più recenti: due analisi in parallelo non si sovrascrivono
 function saveMarketPoolCache(cache) {
+  const latest = loadMarketPoolCache();
+  const stamp = it => (it ? (it.ts || it.failedAt || 0) : 0);
+  Object.entries(cache).forEach(([type, entry]) => {
+    if (!entry || typeof entry !== 'object') return;
+    const target = latest[type] && typeof latest[type] === 'object' ? latest[type] : (latest[type] = { items: {} });
+    if (!target.items) target.items = {};
+    Object.entries(entry.items || {}).forEach(([sym, it]) => {
+      const cur = target.items[sym];
+      // Un fallimento non cancella dati validi ancora presenti
+      if (cur && cur.lastClose != null && it.lastClose == null) return;
+      if (!cur || stamp(it) >= stamp(cur)) target.items[sym] = it;
+    });
+  });
   try {
-    localStorage.setItem(MARKET_POOL_STORAGE_KEY, JSON.stringify(cache));
+    localStorage.setItem(MARKET_POOL_STORAGE_KEY, JSON.stringify(latest));
   } catch (e) {
     console.warn('[Proposta locale] Cache del pool non salvata:', e);
   }
@@ -3040,8 +3089,8 @@ async function fetchMarketUniverseBars(asset) {
     return raw.map(k => ({ time: new Date(k[0]), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
   }
   const probe = { ...asset, price: null };
-  const cnbc = await fetchCnbcBarsDirect(probe, '1D', false, null);
-  if (cnbc && cnbc.length > 0) return cnbc;
+  const cnbc = await fetchCnbcBarsDirect(probe, '1D', false, null, { readOnly: true });
+  if (cnbc && cnbc.length >= MARKET_POOL_MIN_BARS) return cnbc;
   const data = await fetchYahooChartRaw(probe, '2y', '1d', false);
   const { parsed } = parseYahooBarsFromResponse(data);
   return parsed.length > 0 ? parsed : null;
@@ -3054,41 +3103,72 @@ function pickPlanMetrics(m) {
   return out;
 }
 
-// Scarica e misura l'universo delle categorie richieste (riusa la cache se ha meno di 12 ore)
-async function ensureMarketPoolMetrics(categories, onProgress) {
+// Scarica e misura l'universo delle categorie richieste. La cache vale per singolo strumento
+// (12 ore se scaricato, 30 minuti se fallito), così un disservizio parziale non blocca la categoria.
+// Con maxWaitMs si smette di aspettare dopo quel tempo e si usano i dati già pronti; i download in
+// corso completano in background e aggiornano la cache.
+async function ensureMarketPoolMetrics(categories, onProgress, opts = {}) {
   const cache = loadMarketPoolCache();
-  const todo = [];
+  const now = Date.now();
+  const perCategory = [];
   categories.forEach(type => {
     if (!MARKET_UNIVERSE[type]) return;
-    const entry = cache[type];
-    if (entry && Date.now() - entry.ts < MARKET_POOL_MAX_AGE_MS && Object.keys(entry.items || {}).length > 0) return;
-    cache[type] = { ts: Date.now(), items: {} };
-    MARKET_UNIVERSE[type].forEach(item => todo.push(buildMarketUniverseAsset(type, item)));
+    const list = [];
+    perCategory.push(list);
+    if (!cache[type] || typeof cache[type] !== 'object') cache[type] = { items: {} };
+    const items = cache[type].items || (cache[type].items = {});
+    MARKET_UNIVERSE[type].forEach(item => {
+      const it = items[item.symbol];
+      const ts = it ? (it.ts ?? cache[type].ts ?? 0) : 0;
+      const fresh = it && (it.lastClose != null
+        ? now - ts < MARKET_POOL_MAX_AGE_MS
+        : now - (it.failedAt || 0) < MARKET_POOL_RETRY_FAILED_MS);
+      if (!fresh) list.push(buildMarketUniverseAsset(type, item));
+    });
   });
+  // Coda alternata tra le categorie: se scade il tempo massimo, ogni categoria ha già qualche strumento
+  const todo = [];
+  for (let i = 0; perCategory.some(l => i < l.length); i++) {
+    perCategory.forEach(l => { if (i < l.length) todo.push(l[i]); });
+  }
   let done = 0;
+  let stopped = false;
   onProgress(done, todo.length);
   const queue = [...todo];
   const worker = async () => {
-    while (queue.length > 0) {
+    while (queue.length > 0 && !stopped) {
       const asset = queue.shift();
+      const items = cache[asset.type].items;
       try {
         const bars = await fetchMarketUniverseBars(asset);
-        if (Array.isArray(bars) && bars.length >= 60) {
+        if (Array.isArray(bars) && bars.length >= MARKET_POOL_MIN_BARS) {
           const m = computeAdvancedAssetMetrics(bars, { isCrypto: asset.type === 'crypto' });
-          cache[asset.type].items[asset.symbol] = { ...pickPlanMetrics(m), lastClose: bars[bars.length - 1].close };
+          items[asset.symbol] = { ...pickPlanMetrics(m), lastClose: bars[bars.length - 1].close, ts: Date.now() };
+        } else if (!items[asset.symbol] || items[asset.symbol].lastClose == null) {
+          items[asset.symbol] = { failedAt: Date.now() };
         }
       } catch (e) {
         console.warn('[Proposta locale] Storico non disponibile per', asset.symbol, e);
+        if (!items[asset.symbol] || items[asset.symbol].lastClose == null) items[asset.symbol] = { failedAt: Date.now() };
       }
       done++;
-      onProgress(done, todo.length);
+      if (!stopped) onProgress(done, todo.length);
     }
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
-  // Una categoria rimasta vuota (fonti irraggiungibili) non va tenuta in cache: si riproverà
-  categories.forEach(type => {
-    if (cache[type] && Object.keys(cache[type].items || {}).length === 0) delete cache[type];
-  });
+  const all = Promise.all([worker(), worker(), worker(), worker()]);
+  if (opts.maxWaitMs > 0 && todo.length > 0) {
+    const timedOut = await Promise.race([
+      all.then(() => false),
+      new Promise(resolve => setTimeout(() => resolve(true), opts.maxWaitMs))
+    ]);
+    if (timedOut) {
+      stopped = true;
+      console.warn(`[Proposta locale] Dati di mercato incompleti dopo ${opts.maxWaitMs / 1000}s: uso quelli già pronti`);
+      all.then(() => saveMarketPoolCache(cache));
+    }
+  } else {
+    await all;
+  }
   saveMarketPoolCache(cache);
   return cache;
 }
@@ -3117,8 +3197,14 @@ function scorePlanMetrics(m, type, risk, horizon) {
   return { score, ret };
 }
 
+// Solo dati scaricati da meno di 12 ore entrano nel pool (prezzi e metriche vecchie non vanno proposte)
+function isMarketPoolItemFresh(it, categoryTs) {
+  if (!it || it.lastClose == null) return false;
+  return Date.now() - (it.ts ?? categoryTs ?? 0) < MARKET_POOL_MAX_AGE_MS;
+}
+
 // Pool: i migliori 5 per categoria secondo il profilo di rischio e l'orizzonte
-function buildMarketPool(activePf, cache) {
+function buildMarketPool(activePf, cache, excludeSymbols = null) {
   const risk = normalizePortfolioRiskKey(activePf.riskProfile);
   const horizon = activePf.horizon || '>12 MESI';
   const pool = {};
@@ -3133,10 +3219,11 @@ function buildMarketPool(activePf, cache) {
     } else {
       const items = (cache[type] && cache[type].items) || {};
       entries = (MARKET_UNIVERSE[type] || [])
-        .filter(item => items[item.symbol])
+        .filter(item => isMarketPoolItemFresh(items[item.symbol], cache[type].ts))
         .map(item => ({ asset: buildMarketUniverseAsset(type, item), metrics: items[item.symbol] }));
     }
     pool[type] = entries
+      .filter(e => !excludeSymbols || !excludeSymbols.has(String(e.asset.symbol).toUpperCase()))
       .map(e => ({ ...e, ...scorePlanMetrics(e.metrics, type, risk, horizon) }))
       .filter(e => e.score != null || type === 'certificate')
       .sort((a, b) => (b.score ?? -1) - (a.score ?? -1))
@@ -3238,7 +3325,7 @@ async function runLocalPortfolioPlan() {
     const cache = await ensureMarketPoolMetrics(categories, (done, total) => {
       LocalPlanState.progress = total > 0 ? { done, total } : null;
       renderPortfolioAiAnalysisSection();
-    });
+    }, { maxWaitMs: LOCAL_PLAN_POOL_MAX_WAIT_MS });
     const pool = buildMarketPool(activePf, cache);
     const data = buildLocalPortfolioPlan(activePf, pool);
     if (!data) {
@@ -3254,6 +3341,43 @@ async function runLocalPortfolioPlan() {
   renderPortfolioAiAnalysisSection();
 }
 
+// Pool di mercato del portafoglio come elenco piatto (scarica i dati se la cache è scaduta)
+async function getMarketPoolEntries(activePf, opts = {}) {
+  const cache = await ensureMarketPoolMetrics(getLocalPlanCategories(activePf), () => {}, { maxWaitMs: opts.maxWaitMs });
+  return Object.values(buildMarketPool(activePf, cache, opts.excludeSymbols)).flat();
+}
+
+// Collega ai suggerimenti (anche di Gemini) i dati del pool, per poterli aggiungere alla watchlist con +
+function attachPoolAssetsToSuggestions(suggestions, poolEntries) {
+  if (!Array.isArray(suggestions) || !Array.isArray(poolEntries)) return;
+  suggestions.forEach(item => {
+    const sym = String(item?.symbol || '').trim().toUpperCase();
+    const entry = poolEntries.find(e => e.asset.symbol.toUpperCase() === sym);
+    if (entry && !item.poolAsset) item.poolAsset = { ...entry.asset, lastClose: entry.metrics?.lastClose ?? null };
+  });
+}
+
+function findSuggestionBySymbol(sym) {
+  const norm = v => String(v || '').trim().toUpperCase();
+  const lists = [LocalPlanState.data?.recommendedAdditions, GeminiHybridState.portfolio.data?.recommendedAdditions];
+  for (const list of lists) {
+    const found = (list || []).find(r => norm(r.symbol) === norm(sym));
+    if (found) return found;
+  }
+  return null;
+}
+
+function bindMarketPoolAddButtons(portBox) {
+  portBox.querySelectorAll('.port-ai-suggestion-add[data-pool-symbol]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const item = findSuggestionBySymbol(btn.getAttribute('data-pool-symbol'));
+      const added = item ? addMarketPoolAssetToWatchlist(item.poolAsset) : null;
+      if (added) openPortfolioModal(added);
+    });
+  });
+}
+
 // Aggiunge alla watchlist un asset proposto dal pool di mercato (se non c'è già) e restituisce il simbolo
 function addMarketPoolAssetToWatchlist(poolAsset) {
   if (!poolAsset || !poolAsset.symbol) return null;
@@ -3262,7 +3386,9 @@ function addMarketPoolAssetToWatchlist(poolAsset) {
   const newAsset = {
     symbol: poolAsset.symbol,
     name: poolAsset.name,
-    type: poolAsset.type,
+    // La categoria "bond" del pool contiene ETF: come "bond" riceverebbero i consigli dei singoli titoli
+    // (prezzo rispetto alla pari, scadenza). Il comparto obbligazionario resta riconosciuto dal nome.
+    type: poolAsset.type === 'bond' ? 'etf' : poolAsset.type,
     exchange: poolAsset.exchange || '',
     currency: poolAsset.currency || 'EUR',
     price: Number.isFinite(poolAsset.lastClose) ? poolAsset.lastClose : null,
@@ -3290,7 +3416,7 @@ function renderLocalPortfolioPlanBlock(emptyKey) {
     <div class="port-ai-pool-row">
       <span class="port-ai-pool-cat">${escapePortfolioHtml(cat.label)}</span>
       ${cat.items.length > 0 ? cat.items.map(it => `
-        <span class="port-ai-pool-chip" title="${escapePortfolioHtml(it.name)}">${escapePortfolioHtml(it.symbol)}${it.ret != null ? ` <em class="${it.ret >= 0 ? 'up' : 'down'}">${formatPlanPct(it.ret, true)}</em>` : ''}</span>
+        <span class="port-ai-pool-chip" title="${escapePortfolioHtml(it.name)}">${escapePortfolioHtml(it.symbol)}${it.ret != null ? ` <em class="${planPctClass(it.ret)}">${formatPlanPct(it.ret, true)}</em>` : ''}</span>
       `).join('') : '<span class="port-ai-pool-chip">nessun dato</span>'}
     </div>
   `).join('') : '';
@@ -3363,15 +3489,7 @@ function bindGeminiPortfolioBoxEvents(portBox) {
     });
   });
 
-  portBox.querySelectorAll('.port-ai-suggestion-add[data-pool-symbol]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const sym = btn.getAttribute('data-pool-symbol');
-      const item = (LocalPlanState.data?.recommendedAdditions || []).find(r => r.symbol === sym);
-      const added = item ? addMarketPoolAssetToWatchlist(item.poolAsset) : null;
-      if (added) openPortfolioModal(added);
-    });
-  });
+  bindMarketPoolAddButtons(portBox);
 }
 
 function renderPortfolioAiAnalysisSection() {
@@ -3556,7 +3674,9 @@ function renderPortfolioAiAnalysisSection() {
                       <span class="port-ai-suggestion-sym">${symEsc}</span>
                       <div style="display:flex;align-items:center;gap:4px;">
                         <span class="port-ai-suggestion-type">${typeEsc}</span>
-                        ${inAppAsset ? `<button type="button" class="port-ai-suggestion-add" data-add-symbol="${escapePortfolioHtml(inAppAsset.symbol)}" title="Aggiungi ${escapePortfolioHtml(inAppAsset.symbol)} al portafoglio">+</button>` : ''}
+                        ${inAppAsset
+                          ? `<button type="button" class="port-ai-suggestion-add" data-add-symbol="${escapePortfolioHtml(inAppAsset.symbol)}" title="Aggiungi ${escapePortfolioHtml(inAppAsset.symbol)} al portafoglio">+</button>`
+                          : (item.poolAsset ? `<button type="button" class="port-ai-suggestion-add" data-pool-symbol="${symEsc}" title="Aggiungi ${symEsc} alla watchlist e al portafoglio">+</button>` : '')}
                       </div>
                     </div>
                     <div class="port-ai-suggestion-name">${nameEsc}</div>
@@ -3599,6 +3719,8 @@ function renderPortfolioAiAnalysisSection() {
       if (sym) openPortfolioModal(sym);
     });
   });
+
+  bindMarketPoolAddButtons(portBox);
 }
 
 function getPortfolioMetricsSnapshot() {
@@ -11278,11 +11400,11 @@ Crea più portafogli, monitora P&L e pesi percentuali, verifica sovrapposizioni 
 3. Selezionando un portafoglio vedi nella parte inferiore l'elenco completo degli asset in esso contenuti; puoi anche **ordinare** le posizioni per rendimento (\`🏆 Migliori\`) o alfabeticamente (\`A-Z\`).
 4. **Proposta automatica per un portafoglio vuoto**: apri il portafoglio e premi **\`📐 Proponi composizione\`** nel riquadro sotto il grafico. L'app analizza il mercato e propone 3 asset con la divisione del budget, senza IA e senza costi:
    - **Universo analizzato** (non la tua Watchlist): una selezione di strumenti liquidi e acquistabili dall'Italia, cioè grandi azioni USA ed europee, ETF UCITS azionari e sull'oro, ETF obbligazionari UCITS (titoli di Stato, societari, monetario) e le crypto principali. I **certificati** non hanno una fonte di mercato pubblica: per loro si usano quelli della tua Watchlist;
-   - per ogni strumento scarica l'ultimo anno di prezzi giornalieri e calcola volatilità, ribasso massimo, rendimento a 1 anno, indice di Sortino e posizione rispetto alla media a 200 sedute. I risultati restano validi 12 ore, poi vengono ricalcolati;
+   - per ogni strumento scarica l'ultimo anno di prezzi giornalieri e calcola volatilità, ribasso massimo, rendimento a 1 anno, indice di Sortino e posizione rispetto alla media a 200 sedute. I risultati restano validi 12 ore, poi vengono ricalcolati. Uno strumento non scaricato viene riprovato dopo 30 minuti; se le fonti rispondono lentamente, dopo 45 secondi la proposta usa gli strumenti già pronti;
    - pesa queste misure secondo il **Profilo di rischio**: *Conservativo* privilegia bassa volatilità e ribassi contenuti, *Bilanciato* il rapporto tra rendimento e rischio, *Aggressivo* rendimento e trend. Con orizzonte di 3 o 6 mesi penalizza gli asset molto volatili;
    - forma un **pool con i migliori 5 per categoria**, mostrato nel riquadro con il rendimento a 1 anno. Le categorie dipendono dalla **Composizione target**: una sola se scegli *Azionario, ETF, Obbligazioni, Certificati* o *Crypto*; in *Misto* obbligazioni, ETF e azioni (*Conservativo*), più le crypto (*Bilanciato*), oppure ETF, azioni e crypto (*Aggressivo*);
    - dal pool sceglie i 3 asset. Il primo è il **nucleo**: in *Misto* un ETF obbligazionario (*Conservativo*), un ETF azionario (*Bilanciato*) o il migliore in assoluto (*Aggressivo*). Gli altri due vengono, se possibile, da categorie o comparti diversi, purché il loro punteggio non sia molto più basso. Le quote sono 50/30/20 (*Conservativo*), 60/25/15 (*Bilanciato*) o 40/35/25 (*Aggressivo*), con l'importo in € calcolato sul budget;
-   - premi **\`+\`** su una scheda per aggiungere l'asset alla Watchlist (se non c'è già) e aprire subito l'inserimento nel portafoglio, oppure **\`📐 Ricalcola\`** dopo aver cambiato il profilo.
+   - premi **\`+\`** su una scheda per aggiungere l'asset alla Watchlist (se non c'è già; gli ETF obbligazionari entrano come ETF) e aprire subito l'inserimento nel portafoglio, oppure **\`📐 Ricalcola\`** dopo aver cambiato il profilo.
 
 ### Aggiungere, Modificare o Rimuovere Posizioni
 - Clicca sul pulsante **\`+\`** su qualsiasi titolo nella Watchlist (o nella scheda portafoglio).
