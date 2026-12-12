@@ -227,11 +227,15 @@ def check_firestore():
     app = read('app.js')
 
     allowed_doc = has_only_list(rules, 'isValidUserDoc')
-    m = re.search(r'async function saveUserDataToCloud.*?const payload = \{(.*?)\n\s*\};', sync, flags=re.S)
-    if allowed_doc is None or not m:
-        fail("impossibile individuare isValidUserDoc o il payload di saveUserDataToCloud")
+    # Il documento è costruito da buildCloudPayload; writeCloudPayload aggiunge i campi passati a
+    # setDoc accanto a "...payload" (es. updatedAt)
+    m = re.search(r'function buildCloudPayload.*?return \{(.*?)\n\s*\};', sync, flags=re.S)
+    extra = re.search(r'function writeCloudPayload.*?setDoc\([^,]+,\s*\{\s*\.\.\.payload,([^}]*)\}', sync, flags=re.S)
+    if allowed_doc is None or not m or not extra:
+        fail("impossibile individuare isValidUserDoc o il payload scritto da buildCloudPayload/writeCloudPayload")
     else:
         written = set(re.findall(r'^\s*([A-Za-z_]\w*)\s*:', m.group(1), flags=re.M))
+        written |= set(re.findall(r'([A-Za-z_]\w*)\s*:', extra.group(1)))
         missing = sorted(written - allowed_doc)
         if missing:
             fail(f"campi scritti ma non ammessi da isValidUserDoc: {', '.join(missing)}")

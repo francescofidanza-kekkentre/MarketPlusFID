@@ -364,7 +364,7 @@ let isRemoteUpdateInProgress = false;
 async function getFirebaseModule() {
   if (FirebaseModule) return FirebaseModule;
   try {
-    FirebaseModule = await import('./firebase-sync.js?v=76');
+    FirebaseModule = await import('./firebase-sync.js?v=77');
     return FirebaseModule;
   } catch (err) {
     console.warn('[MarketPulse] Firebase sync module could not be loaded:', err);
@@ -779,6 +779,57 @@ function syncAssetQuoteFromBars(asset, bars) {
   }
 }
 
+// Quotazioni 24h di Binance per più coppie con una sola richiesta (prima: una richiesta per crypto
+// a ogni aggiornamento). Restituisce una Map coppia -> Promise del ticker. Se la richiesta unica
+// fallisce (es. una coppia non valida fa rifiutare l'intero elenco) si torna alle richieste singole.
+// Se Binance chiede di rallentare (HTTP 429/418) non si moltiplicano le richieste: si attende
+// il tempo indicato da Retry-After (60 s se manca) e intanto le crypto restano con l'ultimo prezzo.
+const BINANCE_BATCH_SIZE = 20;
+let binanceBackoffUntil = 0;
+function noteBinanceRateLimit(res) {
+  if (res.status !== 429 && res.status !== 418) return false;
+  const retryAfter = parseInt(res.headers && res.headers.get ? res.headers.get('Retry-After') : '', 10);
+  // Si tiene l'attesa più lunga: una risposta arrivata dopo con un Retry-After più breve non la accorcia
+  binanceBackoffUntil = Math.max(binanceBackoffUntil, Date.now() + (retryAfter > 0 ? retryAfter * 1000 : 60000));
+  return true;
+}
+async function fetchBinanceTickers24h(pairs) {
+  const unique = [...new Set(pairs)];
+  // Gli errori vengono gestiti da chi legge la Map (Promise.allSettled), ma questa può arrivare dopo
+  // l'attesa dei gruppi successivi: si segnano subito come gestiti per evitare "unhandledrejection"
+  const handled = promise => { promise.catch(() => {}); return promise; };
+  const backoffError = () => handled(Promise.reject(new Error('Binance: troppe richieste, nuovo tentativo più tardi')));
+  const single = pair => handled( (binanceBackoffUntil > Date.now() ? backoffError() :
+    fetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=${pair}`).then(res => {
+      if (noteBinanceRateLimit(res)) throw new Error('Binance: troppe richieste');
+      return res.json();
+    })));
+  if (unique.length === 1) return new Map([[unique[0], single(unique[0])]]);
+  // Gruppi da 20 coppie: fino a 20 la richiesta costa a Binance quanto una singola (peso 2), oltre sale a 40
+  const result = new Map();
+  for (let i = 0; i < unique.length; i += BINANCE_BATCH_SIZE) {
+    const group = unique.slice(i, i + BINANCE_BATCH_SIZE);
+    if (group.length === 1) { result.set(group[0], single(group[0])); continue; }
+    let bySymbol = null;
+    if (binanceBackoffUntil <= Date.now()) {
+      try {
+        // Limite di tempo su richiesta e lettura della risposta: una risposta bloccata non deve fermare gli altri gruppi
+        const res = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(group))}`, { signal: AbortSignal.timeout(6000) });
+        if (!noteBinanceRateLimit(res)) {
+          const list = res.ok ? await res.json() : null;
+          if (Array.isArray(list)) bySymbol = new Map(list.filter(t => t && t.symbol).map(t => [t.symbol, t]));
+        }
+      } catch (e) {}
+    }
+    for (const pair of group) {
+      if (binanceBackoffUntil > Date.now()) result.set(pair, backoffError());
+      else if (bySymbol && group.every(p => bySymbol.has(p))) result.set(pair, Promise.resolve(bySymbol.get(pair)));
+      else result.set(pair, single(pair));
+    }
+  }
+  return result;
+}
+
 let livePollIntervalId = null;
 function scheduleLivePollInterval() {
   if (livePollIntervalId) clearInterval(livePollIntervalId);
@@ -1123,6 +1174,17 @@ function formatVolumeCompact(vol) {
   return Math.round(vol).toString();
 }
 
+// Gateway che non rispondono (timeout o errore di rete): vengono saltati per un po' invece di
+// essere riprovati a ogni richiesta. Quando sono tutti fuori uso ogni richiesta costava ~11 s di
+// attese e 4 chiamate, e rallentava l'aggiornamento degli altri titoli (aggiornati in sequenza).
+// L'esclusione vale per la coppia gateway + destinazione (sito e tipo di richiesta): un timeout può
+// dipendere anche dal sito (es. query1 di Yahoo lento) e non deve bloccare le altre destinazioni.
+const GATEWAY_COOLDOWN_MS = 3 * 60 * 1000;
+// Un solo timeout può dipendere dalla singola richiesta: si esclude il gateway solo quando
+// due richieste diverse verso la stessa destinazione non rispondono entro GATEWAY_COOLDOWN_MS.
+const gatewayDownUntil = new Map(); // `${indice gateway}|${destinazione}` -> timestamp
+const gatewayLastFailure = new Map(); // stessa chiave -> { url, at } dell'ultima richiesta senza risposta
+
 async function fetchUrlViaKeylessGateways(targetUrl, expectJson = true, validator = null) {
   const proxyConfigs = [
     {
@@ -1148,12 +1210,42 @@ async function fetchUrlViaKeylessGateways(targetUrl, expectJson = true, validato
   ];
 
   const total = proxyConfigs.length;
+  // Destinazione = sito + primi segmenti del percorso (es. query1.finance.yahoo.com/v8/finance/chart),
+  // così un timeout sui grafici non esclude il gateway per la ricerca
+  let targetHost = '';
+  try {
+    const u = new URL(targetUrl);
+    targetHost = u.host + u.pathname.split('/').slice(0, 4).join('/');
+  } catch (e) {}
   for (let offset = 0; offset < total; offset++) {
     const idx = (AppState.preferredProxyIdx + offset) % total;
+    const cooldownKey = `${idx}|${targetHost}`;
+    if ((gatewayDownUntil.get(cooldownKey) || 0) > Date.now()) continue;
     const cfg = proxyConfigs[idx];
     const proxiedUrl = cfg.buildUrl(targetUrl);
+    // Il proxy non risponde (timeout o errore di rete, anche durante la lettura della risposta):
+    // si salta per un po'. Le risposte HTTP di errore no, perché alcuni proxy inoltrano l'errore del
+    // sito di origine (es. simbolo inesistente). Senza connessione il proxy non c'entra: non lo si esclude.
+    const noteGatewayFailure = () => {
+      if (navigator.onLine !== false) {
+        const now = Date.now();
+        const last = gatewayLastFailure.get(cooldownKey);
+        if (last && last.url !== targetUrl && now - last.at < GATEWAY_COOLDOWN_MS) {
+          gatewayDownUntil.set(cooldownKey, now + GATEWAY_COOLDOWN_MS);
+          gatewayLastFailure.delete(cooldownKey);
+        } else {
+          gatewayLastFailure.set(cooldownKey, { url: targetUrl, at: now });
+        }
+      }
+    };
+    let res;
     try {
-      const res = await fetch(proxiedUrl, { signal: AbortSignal.timeout(5500) });
+      res = await fetch(proxiedUrl, { signal: AbortSignal.timeout(5500) });
+    } catch (e) {
+      noteGatewayFailure();
+      continue;
+    }
+    try {
       if (res.ok) {
         const payload = await cfg.unwrap(res, expectJson);
         // Reject fake error responses (e.g. from legacy Service Worker or rate-limited gateway)
@@ -1164,9 +1256,13 @@ async function fetchUrlViaKeylessGateways(targetUrl, expectJson = true, validato
           continue;
         }
         AppState.preferredProxyIdx = idx;
+        gatewayLastFailure.delete(cooldownKey); // il gateway funziona: il timeout precedente non conta più
         return payload;
       }
-    } catch (e) {}
+    } catch (e) {
+      // Risposta rimasta a metà oltre il limite di tempo; gli errori di formato (JSON non valido) non contano
+      if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) noteGatewayFailure();
+    }
   }
   return null;
 }
@@ -1550,8 +1646,8 @@ async function pollLivePrices() {
 
   // 0. Fetch live EUR/USD FX rate for real-time portfolio valuation in €
   try {
-    fetch('https://api.binance.com/api/v3/ticker/price?symbol=EURUSDT')
-      .then(res => res.json())
+    if (binanceBackoffUntil <= Date.now()) fetch('https://api.binance.com/api/v3/ticker/price?symbol=EURUSDT')
+      .then(res => (noteBinanceRateLimit(res) ? null : res.json()))
       .then(data => {
         if (data && data.price) {
           const rate = parseFloat(data.price);
@@ -1568,11 +1664,10 @@ async function pollLivePrices() {
   try {
     const cryptoSymbols = AppState.assets.filter(a => a.type === 'crypto');
     if (cryptoSymbols.length > 0) {
-      Promise.allSettled(
+      fetchBinanceTickers24h(cryptoSymbols.map(asset => asset.marketSymbol || `${asset.symbol}USDT`)).then(tickers => Promise.allSettled(
         cryptoSymbols.map(async (asset) => {
           const pair = asset.marketSymbol || `${asset.symbol}USDT`;
-          const res = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=${pair}`);
-          const data = await res.json();
+          const data = await tickers.get(pair);
           if (data && data.lastPrice) {
             asset.price = parseFloat(data.lastPrice);
             asset.change = parseFloat(data.priceChangePercent);
@@ -1590,7 +1685,7 @@ async function pollLivePrices() {
           }
           return null;
         })
-      ).then((results) => {
+      )).then((results) => {
         const updatedSyms = results
           .filter(r => r.status === 'fulfilled' && r.value)
           .map(r => r.value);

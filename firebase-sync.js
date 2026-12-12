@@ -128,6 +128,7 @@ export async function initFirebaseSync({ onAuthUpdate, onDataUpdate, getLocalSta
 
     onAuthStateChanged(auth, async (user) => {
       currentUser = user;
+      forgetLastSavedDocument();
       if (user) {
         console.log('[Firebase Auth] Utente autenticato:', user.email || user.uid);
         if (onAuthUpdate) onAuthUpdate(user, { configured: true });
@@ -172,6 +173,8 @@ function setupRemoteListener(uid, onDataUpdate, getLocalState) {
       if (docSnap.exists()) {
         const remoteData = docSnap.data();
         console.log('[Firebase Cloud] Ricevuti dati cloud aggiornati per utente:', uid);
+        // Il documento sul cloud ora è questo: diventa il riferimento per i prossimi confronti
+        rememberRemoteDocument(remoteData);
         isApplyingRemoteData = true;
         try {
           if (onDataUpdate) onDataUpdate(remoteData);
@@ -210,64 +213,185 @@ function setupRemoteListener(uid, onDataUpdate, getLocalState) {
   }
 }
 
+// Riduzione delle scritture su Firestore. Gli asset contengono anche le quotazioni, che
+// l'aggiornamento automatico cambia ogni pochi secondi: prima ognuno di questi aggiornamenti
+// riscriveva l'intero documento (circa 1000 scritture l'ora per scheda aperta).
+// - un documento identico all'ultimo salvato non viene riscritto;
+// - se cambiano solo le quotazioni, si scrive al massimo una volta ogni QUOTE_ONLY_SYNC_INTERVAL_MS;
+// - ogni altra modifica (portafogli, posizioni, watchlist, impostazioni, note) parte subito come prima.
+// Dati di mercato aggiornati a ogni lettura delle quotazioni (anche i fondamentali CNBC, es. volume medio a 10 giorni)
+const QUOTE_FIELDS = ['price', 'change', 'high', 'low', 'volume', 'fundamentals'];
+const QUOTE_ONLY_SYNC_INTERVAL_MS = 60000;
+let lastSavedFingerprint = null; // ultimo documento scritto (anche se non ancora confermato), senza updatedAt
+let lastSavedStructure = null;   // lo stesso, senza quotazioni e senza lastDevice
+let lastSavedAt = 0;
+let quoteSyncTimeout = null;
+let pendingQuotePayload = null;
+
+function buildCloudPayload(data) {
+  // Assicura che portfolio sia una mappa oggetto valida
+  let portMap = {};
+  if (data.portfolio && typeof data.portfolio === 'object' && !Array.isArray(data.portfolio)) {
+    portMap = data.portfolio;
+  }
+
+  // Assicura che notes sia un oggetto valido
+  let notesMap = {};
+  if (data.notes && typeof data.notes === 'object') {
+    notesMap = data.notes;
+  }
+
+  return {
+    uid: currentUser.uid,
+    email: currentUser.email || '',
+    displayName: currentUser.displayName || '',
+    settings: (data.settings && typeof data.settings === 'object') ? data.settings : {},
+    portfolio: portMap,
+    portfolios: Array.isArray(data.portfolios) ? data.portfolios : [],
+    activePortfolioId: typeof data.activePortfolioId === 'string' ? data.activePortfolioId : 'default',
+    portfolioSort: typeof data.portfolioSort === 'string' ? data.portfolioSort : 'best',
+    assets: Array.isArray(data.assets) ? data.assets : [],
+    notes: notesMap,
+    lastDevice: navigator.userAgent.includes('Mobile') ? 'Mobile' : 'Desktop'
+  };
+}
+
+// JSON con le chiavi in ordine: il documento letto da Firestore può averle in un ordine diverso
+function stableStringify(value) {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).filter(k => value[k] !== undefined).sort()
+      .map(k => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+// Impronte del documento per confrontarlo con l'ultimo salvato: completa, e "struttura" senza le quotazioni
+function fingerprintPayload(payload) {
+  // lastDevice è escluso anche dall'impronta completa: due dispositivi aperti non devono riscrivere
+  // il documento solo per scambiarsi l'etichetta (viene comunque scritto con ogni modifica vera)
+  const { updatedAt, lastDevice, ...structural } = payload;
+  const full = stableStringify(structural);
+  const structure = stableStringify({
+    ...structural,
+    assets: (Array.isArray(structural.assets) ? structural.assets : []).map(asset => {
+      if (!asset || typeof asset !== 'object') return asset;
+      const rest = { ...asset };
+      for (const field of QUOTE_FIELDS) delete rest[field];
+      return rest;
+    })
+  });
+  return { full, structure };
+}
+
+function forgetLastSavedDocument() {
+  lastSavedFingerprint = null;
+  lastSavedStructure = null;
+  lastSavedAt = 0;
+  clearTimeout(quoteSyncTimeout);
+  quoteSyncTimeout = null;
+  pendingQuotePayload = null;
+}
+
+// Dati arrivati dal cloud (da un altro dispositivo o scheda): diventano il riferimento per i
+// confronti, senza azzerare il limite di una scrittura di sole quotazioni al minuto
+function rememberRemoteDocument(remoteData) {
+  // Una scrittura di quotazioni in coda contiene lo stato di prima: inviarla annullerebbe le
+  // modifiche appena arrivate dall'altro dispositivo. Le quotazioni ripartono dal prossimo aggiornamento.
+  clearTimeout(quoteSyncTimeout);
+  quoteSyncTimeout = null;
+  pendingQuotePayload = null;
+  if (!remoteData || typeof remoteData !== 'object') {
+    lastSavedFingerprint = null;
+    lastSavedStructure = null;
+    return;
+  }
+  const remote = fingerprintPayload(remoteData);
+  lastSavedFingerprint = remote.full;
+  lastSavedStructure = remote.structure;
+}
+
+async function writeCloudPayload(payload, force = false) {
+  // Il salvataggio vale solo per l'account da cui è partito
+  if (!currentUser || !db || currentUser.uid !== payload.uid) return { success: false, reason: 'user_changed' };
+  // Come prima, si scrive lo stato al momento del salvataggio (il payload punta allo stato dell'app)
+  const written = fingerprintPayload(payload);
+  if (!force && written.full === lastSavedFingerprint) return { success: true, skipped: true };
+  // Il riferimento si aggiorna già all'invio: Firestore applica le scritture di un client in ordine,
+  // quindi una modifica successiva (anche un ritorno allo stato precedente) va confrontata con questa
+  lastSavedFingerprint = written.full;
+  lastSavedStructure = written.structure;
+  lastSavedAt = Date.now();
+  try {
+    const userDocRef = doc(db, 'users', payload.uid);
+    // Sostituisce il documento con lo stato completo aggiornato
+    // (non usare { merge: true } altrimenti i ticker eliminati dalla mappa portfolio rimangono salvati su Firestore)
+    await setDoc(userDocRef, { ...payload, updatedAt: Date.now() });
+    console.log('[Firebase Cloud] Salvataggio completato con successo!');
+    return { success: true };
+  } catch (err) {
+    // Scrittura fallita: il cloud non ha questo stato, la prossima modifica va scritta comunque
+    if (lastSavedFingerprint === written.full) {
+      lastSavedFingerprint = null;
+      lastSavedStructure = null;
+    }
+    console.error('[Firebase Cloud] Errore salvataggio su Firestore:', err);
+    throw err;
+  }
+}
+
 /**
  * Salva i dati dell'utente sul Cloud Firestore
  */
 export async function saveUserDataToCloud(data, immediate = false) {
   if (!currentUser || !db || isApplyingRemoteData) return { success: false, reason: 'not_ready' };
 
-  const performSave = async () => {
-    try {
-      const userDocRef = doc(db, 'users', currentUser.uid);
-
-      // Assicura che portfolio sia una mappa oggetto valida
-      let portMap = {};
-      if (data.portfolio && typeof data.portfolio === 'object' && !Array.isArray(data.portfolio)) {
-        portMap = data.portfolio;
-      }
-
-      // Assicura che notes sia un oggetto valido
-      let notesMap = {};
-      if (data.notes && typeof data.notes === 'object') {
-        notesMap = data.notes;
-      }
-
-      const payload = {
-        uid: currentUser.uid,
-        email: currentUser.email || '',
-        displayName: currentUser.displayName || '',
-        settings: (data.settings && typeof data.settings === 'object') ? data.settings : {},
-        portfolio: portMap,
-        portfolios: Array.isArray(data.portfolios) ? data.portfolios : [],
-        activePortfolioId: typeof data.activePortfolioId === 'string' ? data.activePortfolioId : 'default',
-        portfolioSort: typeof data.portfolioSort === 'string' ? data.portfolioSort : 'best',
-        assets: Array.isArray(data.assets) ? data.assets : [],
-        notes: notesMap,
-        lastDevice: navigator.userAgent.includes('Mobile') ? 'Mobile' : 'Desktop',
-        updatedAt: Date.now()
-      };
-
-      // Sostituisce il documento con lo stato completo aggiornato
-      // (non usare { merge: true } altrimenti i ticker eliminati dalla mappa portfolio rimangono salvati su Firestore)
-      await setDoc(userDocRef, payload);
-      console.log('[Firebase Cloud] Salvataggio completato con successo!');
-      return { success: true };
-    } catch (err) {
-      console.error('[Firebase Cloud] Errore salvataggio su Firestore:', err);
-      throw err;
-    }
-  };
+  const payload = buildCloudPayload(data);
+  const snapshot = fingerprintPayload(payload);
 
   if (immediate) {
-    return await performSave();
-  } else {
+    // Il salvataggio immediato contiene già tutto: una scrittura rimandata con dati più vecchi
+    // (es. prima di eliminare un portafoglio) non deve arrivare dopo e sovrascriverlo
     clearTimeout(syncTimeout);
-    return new Promise((resolve, reject) => {
-      syncTimeout = setTimeout(() => {
-        performSave().then(resolve).catch(reject);
-      }, 500);
-    });
+    clearTimeout(quoteSyncTimeout);
+    quoteSyncTimeout = null;
+    pendingQuotePayload = null;
+    // Salvataggio immediato (es. "Sincronizza Adesso"): si scrive sempre
+    return await writeCloudPayload(payload, true);
   }
+
+  // Cambiano al massimo le quotazioni: niente da salvare, oppure un salvataggio rimandato
+  if (lastSavedStructure !== null && snapshot.structure === lastSavedStructure) {
+    clearTimeout(syncTimeout); // una scrittura ravvicinata già programmata non serve più
+    if (snapshot.full === lastSavedFingerprint) {
+      clearTimeout(quoteSyncTimeout);
+      quoteSyncTimeout = null;
+      pendingQuotePayload = null;
+      return { success: true, skipped: true };
+    }
+    pendingQuotePayload = payload;
+    if (!quoteSyncTimeout) {
+      const waitMs = Math.max(500, lastSavedAt + QUOTE_ONLY_SYNC_INTERVAL_MS - Date.now());
+      quoteSyncTimeout = setTimeout(() => {
+        quoteSyncTimeout = null;
+        const next = pendingQuotePayload;
+        pendingQuotePayload = null;
+        if (next) writeCloudPayload(next).catch(() => {});
+      }, waitMs);
+    }
+    return { success: true, deferred: true };
+  }
+
+  // Modifica vera: salvataggio entro 500 ms come prima (comprende anche le quotazioni più recenti)
+  clearTimeout(quoteSyncTimeout);
+  quoteSyncTimeout = null;
+  pendingQuotePayload = null;
+  clearTimeout(syncTimeout);
+  return new Promise((resolve, reject) => {
+    syncTimeout = setTimeout(() => {
+      writeCloudPayload(payload).then(resolve).catch(reject);
+    }, 500);
+  });
 }
 
 /**
