@@ -2695,6 +2695,18 @@ body {
   font-style: italic;
 }
 
+/* Proposta di composizione calcolata sul dispositivo (portafoglio vuoto) */
+.port-ai-local-plan {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.3);
+}
+
+.port-ai-local-plan .port-ai-comp-header {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .ai-gemini-source-tag {
   display: inline-block;
   align-self: flex-start; /* il riquadro è un flex verticale: senza, l'etichetta occupa tutta la larghezza */

@@ -113,6 +113,12 @@ Crea più portafogli, monitora P&L e pesi percentuali, verifica sovrapposizioni 
    - **Budget previsto (€)** da allocare.
    - **Profilo di rischio** (*Conservativo, Bilanciato, Aggressivo*).
 3. Selezionando un portafoglio vedi nella parte inferiore l'elenco completo degli asset in esso contenuti; puoi anche **ordinare** le posizioni per rendimento (`🏆 Migliori`) o alfabeticamente (`A-Z`).
+4. **Proposta automatica per un portafoglio vuoto**: apri il portafoglio e premi **`📐 Proponi composizione`** nel riquadro sotto il grafico. L'app sceglie 3 asset della tua Watchlist e divide il budget tra loro, senza IA e senza costi:
+   - considera solo gli asset del tipo scelto in **Composizione target** (in *Misto* tutti; con profilo *Conservativo* esclude le crypto). Se non bastano, completa con altri asset e lo segnala;
+   - scarica lo storico giornaliero che manca (al massimo 12 asset, può servire qualche secondo) e calcola volatilità, ribasso massimo, rendimento a 1 anno, indice di Sortino e posizione rispetto alla media a 200 sedute;
+   - pesa queste misure secondo il **Profilo di rischio**: *Conservativo* privilegia bassa volatilità e ribassi contenuti, *Bilanciato* il rapporto tra rendimento e rischio, *Aggressivo* rendimento e trend. Con orizzonte di 3 o 6 mesi penalizza gli asset molto volatili;
+   - il primo asset è il **nucleo** (in *Misto* non aggressivo preferibilmente un ETF o un'obbligazione); gli altri due vengono scelti, se possibile, in comparti diversi. Le quote sono 50/30/20 (*Conservativo*), 60/25/15 (*Bilanciato*) o 40/35/25 (*Aggressivo*), con l'importo in € calcolato sul budget;
+   - gli asset senza storico ricevono un punteggio in base al tipo e la motivazione lo indica. Premi **`+`** su una scheda per aggiungere l'asset, o **`📐 Ricalcola`** dopo aver cambiato il profilo.
 
 ### Aggiungere, Modificare o Rimuovere Posizioni
 - Clicca sul pulsante **`+`** su qualsiasi titolo nella Watchlist (o nella scheda portafoglio).

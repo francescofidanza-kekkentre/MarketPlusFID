@@ -2863,12 +2863,294 @@ function renderGeminiSuggestedAssetsGrid(recommendedAdditions) {
   `;
 }
 
+// ---------------------------------------------------------------------------
+// Proposta di composizione locale (senza IA): sceglie 3 asset della watchlist
+// in base a composizione, rischio e orizzonte del portafoglio, usando le
+// metriche calcolate sullo storico giornaliero. Funziona anche senza Gemini.
+// ---------------------------------------------------------------------------
+const LocalPlanState = { key: null, data: null, loading: false, progress: null, error: null };
+
+const LOCAL_PLAN_MAX_CANDIDATES = 12; // tetto agli storici da scaricare a ogni pressione del bottone
+const LOCAL_PLAN_HISTORY_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+const LOCAL_PLAN_TYPE_BY_COMPOSITION = {
+  azionario: ['stock'],
+  etf: ['etf'],
+  obbligazioni: ['bond'],
+  certificati: ['certificate'],
+  crypto: ['crypto']
+};
+const LOCAL_PLAN_SPLITS = {
+  conservativo: [50, 30, 20],
+  bilanciato: [60, 25, 15],
+  aggressivo: [40, 35, 25]
+};
+// Punteggio di partenza per tipo, usato quando lo storico non è disponibile
+const LOCAL_PLAN_TYPE_BASE = {
+  conservativo: { bond: 65, etf: 60, stock: 45, certificate: 45, crypto: 20 },
+  bilanciato: { etf: 60, stock: 52, bond: 50, certificate: 48, crypto: 38 },
+  aggressivo: { stock: 58, crypto: 56, etf: 52, certificate: 50, bond: 35 }
+};
+const LOCAL_PLAN_TYPE_LABELS = { stock: 'Azione', etf: 'ETF', bond: 'Obbligazione', certificate: 'Certificato', crypto: 'Crypto' };
+
+function clampScore(v) {
+  return Math.max(0, Math.min(100, v));
+}
+
+function formatPlanPct(v, signed = false) {
+  const s = Math.abs(v).toLocaleString('it-IT', { maximumFractionDigits: 0 });
+  if (!signed) return `${s}%`;
+  return `${v >= 0 ? '+' : '−'}${s}%`;
+}
+
+function selectLocalPlanCandidates(activePf) {
+  const comp = String(activePf.composition || 'misto').toLowerCase();
+  const risk = normalizePortfolioRiskKey(activePf.riskProfile);
+  const allowed = LOCAL_PLAN_TYPE_BY_COMPOSITION[comp] || null;
+  const pool = (AppState.assets || []).filter(a => a && !a.isPortfolio && !AppState.portfolio?.[a.symbol]);
+  const hasDaily = a => (AppState.cachedBars[`${a.symbol}_DAILY`] || []).length >= 60;
+  const rank = list => [...list].sort((a, b) =>
+    (hasDaily(b) - hasDaily(a)) || (Boolean(b.favorite) - Boolean(a.favorite)));
+
+  let main = allowed ? pool.filter(a => allowed.includes(a.type)) : pool;
+  // In un portafoglio misto conservativo le crypto restano fuori
+  if (!allowed && risk === 'conservativo') main = main.filter(a => a.type !== 'crypto');
+  let candidates = rank(main).slice(0, LOCAL_PLAN_MAX_CANDIDATES);
+  let filledFromOthers = false;
+  let fillers = [];
+  if (candidates.length < 3) {
+    const extra = rank(pool.filter(a => !candidates.includes(a) && a.type !== 'crypto'))
+      .sort((a, b) => (b.type === 'etf') - (a.type === 'etf'));
+    fillers = extra.slice(0, 3 - candidates.length);
+    candidates = candidates.concat(fillers);
+    filledFromOthers = fillers.length > 0;
+  }
+  return { candidates, filledFromOthers, fillers };
+}
+
+// Scarica lo storico giornaliero dei candidati che non ce l'hanno (o l'hanno vecchio), 3 alla volta
+async function ensureLocalPlanHistory(candidates, onProgress) {
+  const todo = candidates.filter(a => {
+    const key = `${a.symbol}_DAILY`;
+    const bars = AppState.cachedBars[key] || [];
+    const age = Date.now() - (AppState.barsLastUpdated[key] || 0);
+    return bars.length < 200 || age > LOCAL_PLAN_HISTORY_MAX_AGE_MS;
+  });
+  let done = 0;
+  onProgress(done, todo.length);
+  const queue = [...todo];
+  const worker = async () => {
+    while (queue.length > 0) {
+      const asset = queue.shift();
+      const key = `${asset.symbol}_DAILY`;
+      try {
+        const fetched = await fetchMasterSeriesFromSource(asset, 'DAILY', false);
+        if (Array.isArray(fetched) && fetched.length > 0) {
+          AppState.cachedBars[key] = mergeHistoricalBars(AppState.cachedBars[key] || [], fetched);
+          AppState.barsLastUpdated[key] = Date.now();
+        }
+      } catch (e) {
+        console.warn('[Proposta locale] Storico non scaricato per', asset.symbol, e);
+      }
+      done++;
+      onProgress(done, todo.length);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  if (todo.length > 0) saveHistoryToStorage();
+}
+
+function scoreLocalPlanCandidate(asset, risk, horizon) {
+  const series = getDailySeriesForAsset(asset);
+  const m = series.length >= 60 ? computeAdvancedAssetMetrics(series, { isCrypto: asset.type === 'crypto' }) : null;
+  const ret = m ? (m.ret1YPct != null ? m.ret1YPct : m.momentum12_1Pct) : null;
+  const hasMetrics = Boolean(m && (m.annVolPct != null || ret != null));
+  let score;
+  if (hasMetrics) {
+    const parts = {
+      vol: m.annVolPct != null ? clampScore(100 - m.annVolPct * 2) : null,
+      dd: m.maxDrawdownPct != null ? clampScore(100 - m.maxDrawdownPct * 2.5) : null,
+      sortino: m.sortino != null ? clampScore(50 + m.sortino * 25) : null,
+      ret: ret != null ? clampScore(50 + ret) : null,
+      trend: m.priceVsSma200Pct != null ? (m.priceVsSma200Pct > 0 ? 65 : 35) : null
+    };
+    const weights = {
+      conservativo: { vol: 0.35, dd: 0.35, sortino: 0.2, ret: 0.05, trend: 0.05 },
+      bilanciato: { vol: 0.15, dd: 0.15, sortino: 0.35, ret: 0.2, trend: 0.15 },
+      aggressivo: { vol: 0, dd: 0.05, sortino: 0.25, ret: 0.45, trend: 0.25 }
+    }[risk];
+    score = combineAiSubScores(Object.keys(parts).map(k => ({ score: parts[k], weight: weights[k] })));
+    // Orizzonte breve: meno spazio agli asset molto volatili
+    if (m.annVolPct != null && m.annVolPct > 35) {
+      if (horizon === '3 MESI') score -= 15;
+      else if (horizon === '6 MESI') score -= 7;
+    }
+  } else {
+    score = (LOCAL_PLAN_TYPE_BASE[risk] || {})[asset.type] ?? 45;
+  }
+  return { asset, score, metrics: hasMetrics ? m : null, ret };
+}
+
+function buildLocalPlanReason(item, risk, isCore) {
+  const m = item.metrics;
+  const prefix = isCore ? 'Nucleo del portafoglio. ' : '';
+  if (!m) return `${prefix}Storico non disponibile: scelto per tipo di asset.`;
+  const bits = [];
+  if (risk === 'conservativo') {
+    if (m.annVolPct != null) bits.push(`volatilità ${formatPlanPct(m.annVolPct)}`);
+    if (m.maxDrawdownPct != null) bits.push(`ribasso massimo ${formatPlanPct(-m.maxDrawdownPct, true)}`);
+  } else {
+    if (item.ret != null) bits.push(`rendimento 1 anno ${formatPlanPct(item.ret, true)}`);
+    if (risk === 'aggressivo' && m.priceVsSma200Pct != null) bits.push(m.priceVsSma200Pct > 0 ? 'sopra la media a 200 sedute' : 'sotto la media a 200 sedute');
+    else if (m.annVolPct != null) bits.push(`volatilità ${formatPlanPct(m.annVolPct)}`);
+  }
+  if (bits.length === 0) return `${prefix}Dati storici parziali.`;
+  const text = bits.join(', ');
+  return `${prefix}${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+}
+
+function buildLocalPortfolioPlan(activePf, filledFromOthers) {
+  const risk = normalizePortfolioRiskKey(activePf.riskProfile);
+  const horizon = activePf.horizon || '>12 MESI';
+  const comp = String(activePf.composition || 'misto').toLowerCase();
+  const budget = activePf.budgetEur > 0 ? activePf.budgetEur : 2000;
+  const { candidates, fillers } = selectLocalPlanCandidates(activePf);
+  // Prima gli asset del tipo richiesto, poi quelli con storico, poi il punteggio
+  const scored = candidates.map(a => ({ ...scoreLocalPlanCandidate(a, risk, horizon), isFiller: fillers.includes(a) }))
+    .sort((a, b) => (a.isFiller - b.isFiller) || (Boolean(b.metrics) - Boolean(a.metrics)) || (b.score - a.score));
+  if (scored.length === 0) return null;
+
+  // Nucleo: nei portafogli misti non aggressivi si preferisce un ETF o un'obbligazione
+  let core = scored[0];
+  if (comp === 'misto' && risk !== 'aggressivo') {
+    core = scored.find(s => s.metrics && (s.asset.type === 'etf' || s.asset.type === 'bond')) || core;
+  }
+  const picks = [core];
+  const sectorOf = s => getAssetCompartmentInfo(s.asset).sector;
+  const rest = scored.filter(s => s !== core);
+  // Prima si cercano comparti diversi, poi si completa con i migliori rimasti
+  for (const s of rest) {
+    if (picks.length >= 3) break;
+    if (s.isFiller || !s.metrics) continue;
+    if (comp === 'misto' && risk !== 'aggressivo' && s.asset.type === 'crypto' && picks.some(p => p.asset.type === 'crypto')) continue;
+    if (!picks.some(p => sectorOf(p) === sectorOf(s))) picks.push(s);
+  }
+  for (const s of rest) {
+    if (picks.length >= 3) break;
+    if (!picks.includes(s)) picks.push(s);
+  }
+
+  const split = LOCAL_PLAN_SPLITS[risk].slice(0, picks.length);
+  const splitSum = split.reduce((a, b) => a + b, 0);
+  const pcts = split.map(p => Math.round((p / splitSum) * 100));
+  pcts[0] += 100 - pcts.reduce((a, b) => a + b, 0);
+
+  const recommendedAdditions = picks.map((s, i) => ({
+    symbol: s.asset.symbol,
+    name: s.asset.name,
+    assetType: LOCAL_PLAN_TYPE_LABELS[s.asset.type] || String(s.asset.type || 'Asset'),
+    suggestedAllocationPct: pcts[i],
+    suggestedBudgetEur: Math.round((pcts[i] / 100) * budget),
+    reason: buildLocalPlanReason(s, risk, i === 0)
+  }));
+
+  const riskLabel = formatPortfolioRiskLabel(risk);
+  const compLabel = formatPortfolioCompositionLabel(comp);
+  const missing = picks.filter(s => !s.metrics).map(s => s.asset.symbol);
+  let summary = `Per un portafoglio ${compLabel} con profilo ${riskLabel} e orizzonte ${horizon}: `
+    + `${pcts[0]}% sul nucleo (${picks[0].asset.symbol})`
+    + (picks.length > 1 ? `, il resto su ${picks.length - 1} asset di supporto. Scelti tra ${scored.length} titoli della tua watchlist.` : '.');
+  if (filledFromOthers) summary += ` Nella watchlist non ci sono abbastanza asset di tipo ${compLabel}: la proposta è completata con altri asset.`;
+  if (missing.length > 0) summary += ` Storico non disponibile per ${missing.join(', ')}.`;
+
+  const tip = horizon === '3 MESI' || risk === 'conservativo'
+    ? 'Entra in 2-3 tranche nell\'arco di qualche settimana e fissa subito uno stop per ogni posizione.'
+    : (risk === 'aggressivo'
+        ? 'Entra prima sul nucleo, poi aggiungi gli altri asset nelle correzioni, con stop definiti.'
+        : 'Investi il nucleo subito e gli altri asset in 2-3 tranche mensili.');
+
+  return { sectorSummary: summary, actionableTip: tip, recommendedAdditions };
+}
+
+async function runLocalPortfolioPlan() {
+  if (LocalPlanState.loading) return;
+  const activePf = getActivePortfolioObj();
+  const key = getPortfolioCacheKey([], 0);
+  const { candidates, filledFromOthers } = selectLocalPlanCandidates(activePf);
+  if (candidates.length === 0) {
+    Object.assign(LocalPlanState, { key, data: null, loading: false, progress: null, error: 'Nessun asset disponibile nella watchlist.' });
+    renderPortfolioAiAnalysisSection();
+    return;
+  }
+  Object.assign(LocalPlanState, { key, data: null, loading: true, progress: null, error: null });
+  renderPortfolioAiAnalysisSection();
+  try {
+    await ensureLocalPlanHistory(candidates, (done, total) => {
+      LocalPlanState.progress = total > 0 ? { done, total } : null;
+      renderPortfolioAiAnalysisSection();
+    });
+    const data = buildLocalPortfolioPlan(activePf, filledFromOthers);
+    if (!data) throw new Error('Nessun asset valutabile.');
+    Object.assign(LocalPlanState, { key, data, loading: false, progress: null, error: null });
+  } catch (err) {
+    console.warn('[Proposta locale] Errore:', err);
+    Object.assign(LocalPlanState, { key, data: null, loading: false, progress: null, error: err?.message || 'Errore nel calcolo della proposta' });
+  }
+  renderPortfolioAiAnalysisSection();
+}
+
+function renderLocalPortfolioPlanBlock(emptyKey) {
+  const st = LocalPlanState;
+  const hasPlan = st.key === emptyKey && st.data;
+  const err = st.key === emptyKey && st.error ? st.error : null;
+  const progressText = st.progress
+    ? `Scarico lo storico dei candidati: ${st.progress.done}/${st.progress.total}...`
+    : 'Calcolo la proposta...';
+  return `
+    <div class="port-ai-local-plan">
+      <div class="port-ai-comp-header">
+        <span class="port-ai-comp-label">📐 Proposta automatica (calcolata sul dispositivo, senza IA)</span>
+        <button type="button" class="ai-gemini-btn" id="btnLocalPortfolioPlan" ${st.loading ? 'disabled' : ''}>
+          ${st.loading ? '⏳ Calcolo...' : (hasPlan ? '📐 Ricalcola' : '📐 Proponi composizione')}
+        </button>
+      </div>
+      ${st.loading ? `
+        <div class="port-ai-comp-text" style="margin-top:6px;">⏳ ${progressText}</div>
+      ` : (hasPlan ? `
+        <div class="port-ai-wide-grid">
+          <div class="port-ai-comp-item" style="grid-column: 1 / -1;">
+            <div class="port-ai-comp-label">Strategia</div>
+            <div class="port-ai-comp-text">${escapePortfolioHtml(st.data.sectorSummary)}</div>
+            <div class="port-ai-comp-text" style="margin-top:4px;"><strong>Come entrare:</strong> ${escapePortfolioHtml(st.data.actionableTip)}</div>
+          </div>
+          <div class="port-ai-comp-item port-ai-item-suggestions">
+            <div class="port-ai-comp-label">3 asset per iniziare (clicca + per aggiungere)</div>
+            ${renderGeminiSuggestedAssetsGrid(st.data.recommendedAdditions)}
+          </div>
+        </div>
+      ` : `
+        <div class="port-ai-comp-text" style="margin-top:6px;">
+          Sceglie 3 asset della tua watchlist adatti a composizione, rischio e orizzonte del portafoglio e divide il budget tra loro. Scarica lo storico che manca: può servire qualche secondo.
+        </div>
+      `)}
+      ${err ? `<div class="port-ai-fallback-note">${escapePortfolioHtml(err)}</div>` : ''}
+    </div>
+  `;
+}
+
 function bindGeminiPortfolioBoxEvents(portBox) {
   const gemPortBtn = document.getElementById('btnGeminiPortfolioEval');
   if (gemPortBtn) {
     gemPortBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       runGeminiPortfolioEvaluation();
+    });
+  }
+
+  const localPlanBtn = document.getElementById('btnLocalPortfolioPlan');
+  if (localPlanBtn) {
+    localPlanBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      runLocalPortfolioPlan();
     });
   }
 
@@ -2979,6 +3261,7 @@ function renderPortfolioAiAnalysisSection() {
             Fallback locale: ${escapePortfolioHtml(gemError)}
           </div>
         ` : ''}
+        ${renderLocalPortfolioPlanBlock(emptyKey)}
       </div>
     `;
     bindGeminiPortfolioBoxEvents(portBox);
@@ -10790,6 +11073,12 @@ Crea più portafogli, monitora P&L e pesi percentuali, verifica sovrapposizioni 
    - **Budget previsto (€)** da allocare.
    - **Profilo di rischio** (*Conservativo, Bilanciato, Aggressivo*).
 3. Selezionando un portafoglio vedi nella parte inferiore l'elenco completo degli asset in esso contenuti; puoi anche **ordinare** le posizioni per rendimento (\`🏆 Migliori\`) o alfabeticamente (\`A-Z\`).
+4. **Proposta automatica per un portafoglio vuoto**: apri il portafoglio e premi **\`📐 Proponi composizione\`** nel riquadro sotto il grafico. L'app sceglie 3 asset della tua Watchlist e divide il budget tra loro, senza IA e senza costi:
+   - considera solo gli asset del tipo scelto in **Composizione target** (in *Misto* tutti; con profilo *Conservativo* esclude le crypto). Se non bastano, completa con altri asset e lo segnala;
+   - scarica lo storico giornaliero che manca (al massimo 12 asset, può servire qualche secondo) e calcola volatilità, ribasso massimo, rendimento a 1 anno, indice di Sortino e posizione rispetto alla media a 200 sedute;
+   - pesa queste misure secondo il **Profilo di rischio**: *Conservativo* privilegia bassa volatilità e ribassi contenuti, *Bilanciato* il rapporto tra rendimento e rischio, *Aggressivo* rendimento e trend. Con orizzonte di 3 o 6 mesi penalizza gli asset molto volatili;
+   - il primo asset è il **nucleo** (in *Misto* non aggressivo preferibilmente un ETF o un'obbligazione); gli altri due vengono scelti, se possibile, in comparti diversi. Le quote sono 50/30/20 (*Conservativo*), 60/25/15 (*Bilanciato*) o 40/35/25 (*Aggressivo*), con l'importo in € calcolato sul budget;
+   - gli asset senza storico ricevono un punteggio in base al tipo e la motivazione lo indica. Premi **\`+\`** su una scheda per aggiungere l'asset, o **\`📐 Ricalcola\`** dopo aver cambiato il profilo.
 
 ### Aggiungere, Modificare o Rimuovere Posizioni
 - Clicca sul pulsante **\`+\`** su qualsiasi titolo nella Watchlist (o nella scheda portafoglio).
