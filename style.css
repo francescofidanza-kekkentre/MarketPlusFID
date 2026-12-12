@@ -4168,3 +4168,28 @@ body {
 .ai-key-status { font-size: 0.7rem; color: var(--text-muted); }
 .ai-key-note { font-size: 0.68rem; color: var(--text-muted); line-height: 1.4; }
 .ai-key-feedback { font-size: 0.74rem; }
+/* Campo di testo mascherato invece di type="password": così il gestore password del browser
+   non vi inserisce da solo una password salvata, che verrebbe inviata al provider come chiave */
+.ai-key-input {
+  -webkit-text-security: disc;
+  text-security: disc;
+  padding-left: 10px;
+}
+
+/* Pulsante secondario (Annulla, Rimuovi, Esporta...): prima non aveva uno stile proprio */
+.btn-secondary {
+  background: rgba(30, 41, 59, 0.8);
+  color: var(--text-primary, #f8fafc);
+  border: 1px solid var(--border-color);
+  font-weight: 600;
+  font-size: 0.8rem;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.btn-secondary:hover {
+  background: rgba(51, 65, 85, 0.9);
+  border-color: var(--accent-blue);
+}
+.btn-secondary:disabled { opacity: 0.6; cursor: default; }

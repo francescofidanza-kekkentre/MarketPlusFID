@@ -25,7 +25,7 @@
   <link rel="apple-touch-icon-precomposed" href="apple-touch-icon.png">
 
   <title>MarketPulse Pro • Trading & Portfolio</title>
-  <link rel="stylesheet" href="style.css?v=77">
+  <link rel="stylesheet" href="style.css?v=78">
 </head>
 <body>
 
@@ -978,7 +978,7 @@
           <select id="aiKeySettingsProvider" class="calc-input"></select>
           <div class="ai-key-howto" id="aiKeySettingsHowto"></div>
           <div class="ai-key-status" id="aiKeySettingsStatus">Nessuna chiave salvata: verrà chiesta al primo uso</div>
-          <input type="password" id="aiKeySettingsInput" class="calc-input" autocomplete="off" spellcheck="false" placeholder="Incolla qui la chiave">
+          <input type="text" id="aiKeySettingsInput" name="aiKeySettingsInput-nofill" class="calc-input ai-key-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="Incolla qui la chiave">
           <div id="aiKeySettingsFeedback" class="ai-key-feedback" style="display: none;"></div>
           <div style="display: flex; gap: 6px; justify-content: flex-end;">
             <button type="button" id="aiKeySettingsRemoveBtn" class="btn-secondary" style="font-size: 0.72rem; padding: 5px 10px; display: none;">Rimuovi chiave</button>
@@ -1010,7 +1010,7 @@
       <div class="ai-key-howto" id="aiKeyModalHowto" style="margin-bottom: 10px;"></div>
       <div class="calc-field-group">
         <label for="aiKeyModalInput">Chiave API</label>
-        <input type="password" id="aiKeyModalInput" class="calc-input" autocomplete="off" spellcheck="false" placeholder="Incolla qui la chiave">
+        <input type="text" id="aiKeyModalInput" name="aiKeyModalInput-nofill" class="calc-input ai-key-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="Incolla qui la chiave">
       </div>
       <p class="ai-key-note" style="margin-bottom: 10px;">
         La chiave resta solo su questo dispositivo, legata al tuo account: non viene sincronizzata nel cloud né inclusa nel backup.
