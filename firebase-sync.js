@@ -381,6 +381,34 @@ async function ensureFirebaseAiReady() {
   return aiInstance;
 }
 
+// Il limite comprende anche il "ragionamento" interno del modello: con 1400 la risposta JSON
+// veniva troncata a metà ("Unterminated string in JSON") e la proposta di portafoglio non compariva.
+const GEMINI_MAX_OUTPUT_TOKENS = 8192;
+
+// Chiama il modello e restituisce il JSON; se la risposta è tagliata o non valida riprova una volta.
+async function generateGeminiJson(model, prompt) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const result = await model.generateContent(prompt);
+      const reason = result?.response?.candidates?.[0]?.finishReason || '';
+      const text = result?.response?.text();
+      if (!text) throw new Error(`Risposta Gemini vuota (${reason || 'empty'})`);
+      try {
+        return parseGeminiJsonText(text);
+      } catch (parseErr) {
+        throw new Error(reason === 'MAX_TOKENS'
+          ? 'Risposta Gemini troppo lunga, interrotta prima della fine'
+          : `Risposta Gemini non valida: ${parseErr.message}`);
+      }
+    } catch (err) {
+      lastError = err;
+      console.warn(`[Firebase AI Logic] Tentativo ${attempt + 1} fallito:`, err);
+    }
+  }
+  throw lastError;
+}
+
 function parseGeminiJsonText(rawText) {
   const cleaned = String(rawText || '')
     .trim()
@@ -483,7 +511,7 @@ export async function analyzePortfolioWithGemini(portfolioContext) {
       model: GEMINI_MODEL_NAME,
       generationConfig: {
         temperature: 0.3,
-        maxOutputTokens: 1400,
+        maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
         responseMimeType: 'application/json',
         responseSchema
       }
@@ -503,10 +531,7 @@ export async function analyzePortfolioWithGemini(portfolioContext) {
       '6) Se positionsCount === 0 (portafoglio appena creato, ancora vuoto): imposta overlaps: [], overallStatus: "EQUILIBRATO", descrivi in sectorSummary come strutturare il budgetEur in base a composizione, orizzonte e rischio, dai in actionableTip un consiglio operativo su come entrare gradualmente o dividere il capitale, e proponi in recommendedAdditions i 3 migliori asset iniziali con relativa quota % e importo €.'
     ].join('\n');
 
-    const result = await model.generateContent(prompt);
-    const text = result?.response?.text();
-    if (!text) throw new Error('Risposta Gemini vuota');
-    const parsed = parseGeminiJsonText(text);
+    const parsed = await generateGeminiJson(model, prompt);
     return { ok: true, model: GEMINI_MODEL_NAME, data: parsed };
   } catch (err) {
     console.warn('[Firebase AI Logic] Fallback locale portafoglio:', err);
@@ -532,7 +557,7 @@ export async function analyzeAssetWithGemini(assetContext) {
       model: GEMINI_MODEL_NAME,
       generationConfig: {
         temperature: 0.35,
-        maxOutputTokens: 1400,
+        maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
         responseMimeType: 'application/json',
         responseSchema
       }
@@ -568,13 +593,7 @@ export async function analyzeAssetWithGemini(assetContext) {
       ...modeInstructions
     ].join('\n');
 
-    const result = await model.generateContent(prompt);
-    const text = result?.response?.text();
-    if (!text) {
-      const reason = result?.response?.candidates?.[0]?.finishReason || 'empty';
-      throw new Error(`Risposta Gemini vuota (${reason})`);
-    }
-    const parsed = parseGeminiJsonText(text);
+    const parsed = await generateGeminiJson(model, prompt);
     if (parsed && typeof parsed.narrative === 'string') parsed.narrative = replaceMetricCodes(parsed.narrative);
     return { ok: true, model: GEMINI_MODEL_NAME, data: parsed };
   } catch (err) {
