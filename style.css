@@ -2702,6 +2702,36 @@ body {
   border-top: 1px dashed rgba(148, 163, 184, 0.3);
 }
 
+.port-ai-pool-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 0.68rem;
+}
+
+.port-ai-pool-cat {
+  min-width: 120px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.port-ai-pool-chip {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.12);
+  color: #e2e8f0;
+}
+
+.port-ai-pool-chip em {
+  font-style: normal;
+  margin-left: 2px;
+}
+
+.port-ai-pool-chip em.up { color: #4ade80; }
+.port-ai-pool-chip em.down { color: #f87171; }
+
 .port-ai-local-plan .port-ai-comp-header {
   flex-wrap: wrap;
   gap: 6px;
