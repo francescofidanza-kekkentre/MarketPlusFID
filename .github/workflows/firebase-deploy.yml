@@ -1,9 +1,10 @@
 # Pubblica MarketPlusFID su Firebase Hosting (sito stabile).
 # Le regole Firestore sono escluse di proposito: si pubblicano solo a mano (vedi CLAUDE.md).
 # Parte solo a mano: GitHub > Actions > Deploy Firebase > Run workflow, oppure `gh workflow run firebase-deploy.yml`.
-# Pubblica SEMPRE il branch senza-gemini, da qualunque branch venga avviato: il sito stabile è aperto a tutti
-# e non deve consumare il credito Gemini del proprietario.
-# Il push su main aggiorna solo GitHub Pages, usato come sito di prova.
+# Pubblica SEMPRE il branch main, da qualunque branch venga avviato. Il push su main aggiorna subito
+# GitHub Pages (sito di prova); Firebase Hosting (sito stabile) si aggiorna solo con questo workflow.
+# L'IA online (Gemini, Claude, ChatGPT) usa la chiave API personale di ogni utente: il sito non deve mai usare Firebase AI Logic,
+# che consumerebbe il credito del progetto del proprietario.
 # Richiede il secret FIREBASE_SERVICE_ACCOUNT (JSON di un service account Google Cloud).
 
 name: Deploy Firebase
@@ -28,21 +29,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: senza-gemini
+          ref: main
 
       - name: Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24
 
-      - name: Verifica che Gemini sia disattivato
+      - name: Verifica che Gemini non usi il progetto Firebase
         run: |
-          for f in app.js firebase-sync.js; do
-            if ! grep -qE '^const GEMINI_ENABLED = false;' "$f"; then
-              echo "::error::In $f Gemini non risulta disattivato: deploy annullato"
-              exit 1
-            fi
-          done
+          if grep -nE 'firebasejs/[0-9.]+/firebase-ai\.js|getGenerativeModel|GoogleAIBackend' app.js firebase-sync.js; then
+            echo "::error::Gemini deve usare la chiave API dell'utente, non Firebase AI Logic: deploy annullato"
+            exit 1
+          fi
 
       # La chiave va scritta in RUNNER_TEMP, mai nella cartella del progetto: quella cartella viene pubblicata.
       # Per questo non si usa google-github-actions/auth, che crea gha-creds-*.json nel workspace.
@@ -68,4 +67,4 @@ jobs:
             --only hosting \
             --project "$FIREBASE_PROJECT" \
             --non-interactive \
-            --message "GitHub Actions senza-gemini $(git rev-parse --short HEAD)"
+            --message "GitHub Actions main $(git rev-parse --short HEAD)"

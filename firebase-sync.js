@@ -6,7 +6,6 @@ import { getFirebaseConfig } from './firebase-config.js?v=1';
 let app = null;
 let auth = null;
 let db = null;
-let aiInstance = null;
 let appCheckInitialized = false;
 let currentUser = null;
 let unsubscribeSnapshot = null;
@@ -18,7 +17,6 @@ let initializeApp, getAuth, signInWithEmailAndPassword, createUserWithEmailAndPa
     signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, signOut,
     onAuthStateChanged, sendPasswordResetEmail, getFirestore, doc, getDoc, setDoc,
     onSnapshot, serverTimestamp, setPersistence, indexedDBLocalPersistence, browserLocalPersistence,
-    getAI, getGenerativeModel, GoogleAIBackend, Schema,
     initializeAppCheck, ReCaptchaEnterpriseProvider;
 
 /**
@@ -30,7 +28,6 @@ async function loadFirebaseModules() {
     const appMod = await import('https://www.gstatic.com/firebasejs/11.9.1/firebase-app.js');
     const authMod = await import('https://www.gstatic.com/firebasejs/11.9.1/firebase-auth.js');
     const firestoreMod = await import('https://www.gstatic.com/firebasejs/11.9.1/firebase-firestore.js');
-    const aiMod = await import('https://www.gstatic.com/firebasejs/11.9.1/firebase-ai.js');
     const appCheckMod = await import('https://www.gstatic.com/firebasejs/11.9.1/firebase-app-check.js');
 
     initializeApp = appMod.initializeApp;
@@ -54,11 +51,6 @@ async function loadFirebaseModules() {
     setDoc = firestoreMod.setDoc;
     onSnapshot = firestoreMod.onSnapshot;
     serverTimestamp = firestoreMod.serverTimestamp;
-
-    getAI = aiMod.getAI;
-    getGenerativeModel = aiMod.getGenerativeModel;
-    GoogleAIBackend = aiMod.GoogleAIBackend;
-    Schema = aiMod.Schema;
 
     initializeAppCheck = appCheckMod.initializeAppCheck;
     ReCaptchaEnterpriseProvider = appCheckMod.ReCaptchaEnterpriseProvider;
@@ -110,13 +102,6 @@ export async function initFirebaseSync({ onAuthUpdate, onDataUpdate, getLocalSta
     initAppCheckIfConfigured(config);
     auth = getAuth(app);
     db = getFirestore(app);
-    if (getAI && GoogleAIBackend) {
-      try {
-        aiInstance = getAI(app, { backend: new GoogleAIBackend() });
-      } catch (aiErr) {
-        console.warn('[Firebase AI Logic] Inizializzazione differita:', aiErr);
-      }
-    }
 
     // Configura persistenza di sessione persistente tra riaperture (IndexedDB / LocalStorage)
     if (setPersistence) {
@@ -361,55 +346,293 @@ export function getCurrentUser() {
   return currentUser;
 }
 
-const GEMINI_MODEL_NAME = 'gemini-3.8-flash';
-
-async function ensureFirebaseAiReady() {
-  if (aiInstance) return aiInstance;
-  const config = getFirebaseConfig();
-  if (!config || !config.apiKey || !config.projectId) {
-    throw new Error('Configurazione Firebase mancante');
-  }
-  const loaded = await loadFirebaseModules();
-  if (!loaded || !getAI || !GoogleAIBackend) {
-    throw new Error('SDK Firebase AI Logic non disponibile');
-  }
-  if (!app) {
-    app = initializeApp(config);
-  }
-  initAppCheckIfConfigured(config);
-  aiInstance = getAI(app, { backend: new GoogleAIBackend() });
-  return aiInstance;
-}
-
+// "IA ONLINE": analisi con la chiave API personale dell'utente, chiamando direttamente dal browser
+// le API REST del provider scelto (Gemini, Claude o ChatGPT). Nessun costo sul progetto Firebase
+// del proprietario. La chiave arriva da app.js, che la conserva solo sul dispositivo; qui non viene
+// mai salvata.
+const AI_REQUEST_TIMEOUT_MS = 120000;
 // Il limite comprende anche il "ragionamento" interno del modello: con 1400 la risposta JSON
 // veniva troncata a metà ("Unterminated string in JSON") e la proposta di portafoglio non compariva.
 const GEMINI_MAX_OUTPUT_TOKENS = 8192;
+const AI_MAX_OUTPUT_TOKENS = 16000;
+
+const GEMINI_MODEL_NAME = 'gemini-3.8-flash';
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const CLAUDE_MODEL_NAME = 'claude-opus-5-5';
+const ANTHROPIC_API_BASE = 'https://api.anthropic.com/v1';
+const ANTHROPIC_API_VERSION = '2026-10-21';
+// Se il filtro di sicurezza rifiuta la richiesta, l'API la ripete da sola su un modello di riserva
+const ANTHROPIC_FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+const OPENAI_API_BASE = 'https://api.openai.com/v1';
+// Usato solo se manca il modello scelto alla verifica della chiave
+const OPENAI_DEFAULT_MODEL = 'gpt-5.1';
+
+const AI_PROVIDER_LABELS = { gemini: 'Gemini', anthropic: 'Claude', openai: 'ChatGPT' };
+
+class AiApiError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.code = code; // INVALID_KEY | PERMISSION | QUOTA | NETWORK | SERVER | REFUSAL | BAD_RESPONSE
+  }
+}
+
+// Nome leggibile del modello per le etichette dell'interfaccia
+export function getAiModelLabel(model) {
+  const id = String(model || '');
+  if (id === GEMINI_MODEL_NAME) return 'Gemini 3.8 Flash';
+  const claude = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?$/);
+  if (claude) return `Claude ${claude[1][0].toUpperCase()}${claude[1].slice(1)} ${claude[2]}${claude[3] ? '.' + claude[3] : ''}`;
+  if (/^gpt-/i.test(id)) return id.replace(/^gpt/i, 'GPT');
+  return id || 'IA online';
+}
+
+// Traduce gli errori HTTP in messaggi italiani e in un codice che app.js usa per decidere cosa fare
+function toAiApiError(provider, status, body) {
+  const label = AI_PROVIDER_LABELS[provider] || 'IA';
+  const err = body && body.error ? body.error : {};
+  const message = String(err.message || '');
+  const type = String(err.type || err.code || err.status || '');
+  const reason = (err.details || []).map(d => d && d.reason).find(Boolean) || '';
+  const invalidKey = reason === 'API_KEY_INVALID'
+    || status === 401
+    || type === 'invalid_api_key' || type === 'authentication_error'
+    || (provider === 'gemini' && status === 400 && /api key/i.test(message));
+  if (invalidKey) return new AiApiError(`Chiave API ${label} non valida`, 'INVALID_KEY');
+  if (/credit balance|insufficient_quota|billing/i.test(`${type} ${message}`)) {
+    return new AiApiError(`Credito dell'account ${label} esaurito o fatturazione non attiva: controlla il tuo account`, 'QUOTA');
+  }
+  if (status === 403) {
+    return new AiApiError(provider === 'gemini'
+      ? 'La chiave API non ha accesso a Gemini (verifica che l\'API Generative Language sia attiva)'
+      : `La chiave API non ha i permessi per usare ${label}`, 'PERMISSION');
+  }
+  if (status === 404) {
+    return new AiApiError(`La chiave API non ha accesso al modello ${label} richiesto`, 'PERMISSION');
+  }
+  if (status === 429) {
+    return new AiApiError(`Limite di utilizzo della tua chiave ${label} raggiunto: riprova più tardi`, 'QUOTA');
+  }
+  if (status >= 500) {
+    return new AiApiError(`Servizio ${label} temporaneamente non disponibile`, 'SERVER');
+  }
+  return new AiApiError(`Errore ${label} (${status}): ${message || 'richiesta non valida'}`, 'BAD_RESPONSE');
+}
+
+async function aiFetch(provider, url, headers, init = {}) {
+  let res;
+  try {
+    res = await fetch(url, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...headers },
+      signal: AbortSignal.timeout(AI_REQUEST_TIMEOUT_MS)
+    });
+  } catch (netErr) {
+    // OpenAI risponde agli errori delle analisi (chiave revocata, credito esaurito, limiti) senza
+    // l'intestazione CORS: il browser blocca la risposta e qui arriva solo un errore di rete
+    if (provider === 'openai' && init.method === 'POST') {
+      throw new AiApiError('ChatGPT non ha risposto: controlla la connessione, oppure chiave, credito e limiti del tuo account OpenAI', 'NETWORK');
+    }
+    throw new AiApiError(`${AI_PROVIDER_LABELS[provider] || 'IA'} non raggiungibile: controlla la connessione`, 'NETWORK');
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw toAiApiError(provider, res.status, body);
+  return body;
+}
+
+function providerHeaders(provider, apiKey) {
+  if (provider === 'anthropic') {
+    return {
+      'x-api-key': apiKey,
+      'anthropic-version': ANTHROPIC_API_VERSION,
+      // Necessario per chiamare l'API dal browser con la chiave dell'utente
+      'anthropic-dangerous-direct-browser-access': 'true'
+    };
+  }
+  if (provider === 'openai') return { Authorization: `Bearer ${apiKey}` };
+  return { 'x-goog-api-key': apiKey };
+}
+
+// Tra i modelli che la chiave può usare sceglie il GPT più recente che supporta le risposte JSON con
+// schema rigido (GPT-4o, GPT-4.1 e GPT-5 o successivi). Preferisce i modelli generali, poi le
+// versioni mini, nano e con data; esclude audio, immagini, "pro" ecc. OpenAI cambia spesso i nomi:
+// così l'app non dipende da un nome scritto qui. Restituisce null se nessun modello è adatto.
+export function pickOpenAiModel(ids) {
+  const excluded = /(pro|audio|realtime|image|search|transcribe|tts|embedding|moderation|instruct|codex|oss|preview|chat-latest|deep-research)/i;
+  const candidates = [];
+  for (const raw of ids || []) {
+    const id = String(raw || '');
+    if (excluded.test(id)) continue;
+    const m = id.match(/^gpt-(\d+)(?:\.(\d+))?(o)?(?:-(mini|nano))?(?:-([a-z]+))?(?:-(\d{4}-\d{2}-\d{2}))?$/i);
+    if (!m) continue;
+    const major = Number(m[1]);
+    const minor = Number(m[2] || 0);
+    const isFourO = Boolean(m[3]);
+    // Le risposte JSON con schema rigido esistono da GPT-4o e GPT-4.1 in poi (non GPT-4 e GPT-4-turbo)
+    if (major < 4 || (major === 4 && !isFourO && minor < 1)) continue;
+    if (isFourO && m[2]) continue;
+    // Le prime versioni con data di GPT-4o non supportano lo schema rigido (arriva con 2024-08-06)
+    if (isFourO && !m[4] && m[6] && m[6] < '2024-08-06') continue;
+    const size = m[4] ? (m[4].toLowerCase() === 'mini' ? 1 : 2) : 0;
+    candidates.push({ id, major, minor: isFourO ? 0.5 : minor, size, suffix: m[5] ? 1 : 0, dated: m[6] ? 1 : 0 });
+  }
+  candidates.sort((a, b) => (a.size - b.size)
+    || (b.major - a.major)
+    || (b.minor - a.minor)
+    || (a.dated - b.dated)
+    || (a.suffix - b.suffix)
+    || a.id.localeCompare(b.id));
+  return candidates.length > 0 ? candidates[0].id : null;
+}
+
+/**
+ * Verifica una chiave API leggendo le informazioni dei modelli (nessun costo).
+ * Restituisce { ok: true, model } oppure { ok: false, error, code }.
+ */
+export async function verifyAiApiKey(provider, apiKey) {
+  const key = String(apiKey || '').trim();
+  try {
+    if (!AI_PROVIDER_LABELS[provider]) throw new AiApiError('Provider IA non supportato', 'BAD_RESPONSE');
+    if (!key) throw new AiApiError('Chiave API mancante', 'INVALID_KEY');
+    const headers = providerHeaders(provider, key);
+    if (provider === 'anthropic') {
+      await aiFetch(provider, `${ANTHROPIC_API_BASE}/models/${CLAUDE_MODEL_NAME}`, headers, { method: 'GET' });
+      return { ok: true, model: CLAUDE_MODEL_NAME };
+    }
+    if (provider === 'openai') {
+      const list = await aiFetch(provider, `${OPENAI_API_BASE}/models`, headers, { method: 'GET' });
+      const model = pickOpenAiModel((list?.data || []).map(m => m && m.id));
+      if (!model) throw new AiApiError('La chiave è valida ma non può usare nessun modello GPT adatto (GPT-4o, GPT-4.1 o GPT-5 e successivi)', 'PERMISSION');
+      return { ok: true, model };
+    }
+    await aiFetch(provider, `${GEMINI_API_BASE}/${GEMINI_MODEL_NAME}`, headers, { method: 'GET' });
+    return { ok: true, model: GEMINI_MODEL_NAME };
+  } catch (err) {
+    return { ok: false, error: err.message, code: err.code || 'NETWORK' };
+  }
+}
+
+// Schema JSON standard; per Gemini viene convertito nel sottoinsieme OpenAPI delle sue API REST
+function toGeminiSchema(schema) {
+  const out = { type: String(schema.type).toUpperCase() };
+  if (schema.enum) { out.format = 'enum'; out.enum = schema.enum; }
+  if (schema.items) out.items = toGeminiSchema(schema.items);
+  if (schema.properties) {
+    out.properties = {};
+    for (const [k, v] of Object.entries(schema.properties)) out.properties[k] = toGeminiSchema(v);
+    out.required = schema.required;
+  }
+  return out;
+}
+
+// Una sola richiesta al provider; restituisce { text, truncated, refused }
+async function requestAiText(provider, apiKey, model, prompt, { temperature, schema }) {
+  const headers = providerHeaders(provider, apiKey);
+  if (provider === 'anthropic') {
+    const data = await aiFetch(provider, `${ANTHROPIC_API_BASE}/messages`, { ...headers, 'anthropic-beta': ANTHROPIC_FALLBACK_BETA }, {
+      method: 'POST',
+      body: JSON.stringify({
+        model,
+        max_tokens: AI_MAX_OUTPUT_TOKENS,
+        fallbacks: 'default',
+        output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+        messages: [{ role: 'user', content: prompt }]
+      })
+    });
+    const text = (data?.content || []).filter(b => b && b.type === 'text').map(b => b.text || '').join('');
+    return { text, truncated: data?.stop_reason === 'max_tokens', refused: data?.stop_reason === 'refusal' };
+  }
+  if (provider === 'openai') {
+    const data = await aiFetch(provider, `${OPENAI_API_BASE}/chat/completions`, headers, {
+      method: 'POST',
+      body: JSON.stringify({
+        model,
+        max_completion_tokens: AI_MAX_OUTPUT_TOKENS,
+        response_format: { type: 'json_schema', json_schema: { name: 'analisi', strict: true, schema } },
+        messages: [{ role: 'user', content: prompt }]
+      })
+    });
+    const choice = data?.choices?.[0];
+    return {
+      text: choice?.message?.content || '',
+      truncated: choice?.finish_reason === 'length',
+      refused: Boolean(choice?.message?.refusal)
+    };
+  }
+  const data = await aiFetch(provider, `${GEMINI_API_BASE}/${model}:generateContent`, headers, {
+    method: 'POST',
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature,
+        maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
+        responseMimeType: 'application/json',
+        responseSchema: toGeminiSchema(schema)
+      }
+    })
+  });
+  const candidate = data?.candidates?.[0];
+  const reason = candidate?.finishReason || data?.promptFeedback?.blockReason || '';
+  return {
+    text: (candidate?.content?.parts || []).map(part => part.text || '').join(''),
+    truncated: reason === 'MAX_TOKENS',
+    refused: Boolean(data?.promptFeedback?.blockReason) || reason === 'SAFETY'
+  };
+}
 
 // Chiama il modello e restituisce il JSON; se la risposta è tagliata o non valida riprova una volta.
-async function generateGeminiJson(model, prompt) {
+// Gli errori della chiave, di quota e i rifiuti non vengono ripetuti.
+async function generateAiJson(provider, apiKey, model, prompt, options) {
+  const label = AI_PROVIDER_LABELS[provider] || 'IA';
   let lastError = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const result = await model.generateContent(prompt);
-      const reason = result?.response?.candidates?.[0]?.finishReason || '';
-      const text = result?.response?.text();
-      if (!text) throw new Error(`Risposta Gemini vuota (${reason || 'empty'})`);
+      const { text, truncated, refused } = await requestAiText(provider, apiKey, model, prompt, options);
+      if (refused) throw new AiApiError(`${label} ha rifiutato la richiesta: riprova più tardi o usa l'analisi locale`, 'REFUSAL');
+      if (!text) throw new AiApiError(`Risposta ${label} vuota`, 'BAD_RESPONSE');
       try {
-        return parseGeminiJsonText(text);
+        return parseAiJsonText(text);
       } catch (parseErr) {
-        throw new Error(reason === 'MAX_TOKENS'
-          ? 'Risposta Gemini troppo lunga, interrotta prima della fine'
-          : `Risposta Gemini non valida: ${parseErr.message}`);
+        throw new AiApiError(truncated
+          ? `Risposta ${label} troppo lunga, interrotta prima della fine`
+          : `Risposta ${label} non valida: ${parseErr.message}`, 'BAD_RESPONSE');
       }
     } catch (err) {
       lastError = err;
-      console.warn(`[Firebase AI Logic] Tentativo ${attempt + 1} fallito:`, err);
+      console.warn(`[IA online ${label}] Tentativo ${attempt + 1} fallito:`, err);
+      if (['INVALID_KEY', 'PERMISSION', 'QUOTA', 'REFUSAL'].includes(err.code)) break;
     }
   }
   throw lastError;
 }
 
-function parseGeminiJsonText(rawText) {
+// Schemi della risposta (JSON Schema; tutti i campi obbligatori e nessun campo extra, come
+// richiesto dagli output strutturati di Claude e ChatGPT)
+const STR = { type: 'string' };
+const NUM = { type: 'number' };
+const enumStr = values => ({ type: 'string', enum: values });
+const obj = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+
+const PORTFOLIO_RESPONSE_SCHEMA = obj({
+  overallStatus: enumStr(['EQUILIBRATO', 'ATTENZIONE', 'SOVRAPPOSIZIONI', 'SBILANCIATO']),
+  overlaps: { type: 'array', items: obj({ severity: enumStr(['high', 'medium']), message: STR }) },
+  sectorSummary: STR,
+  actionableTip: STR,
+  recommendedAdditions: {
+    type: 'array',
+    items: obj({
+      symbol: STR,
+      name: STR,
+      assetType: STR,
+      suggestedAllocationPct: NUM,
+      suggestedBudgetEur: NUM,
+      reason: STR
+    })
+  }
+});
+
+const ASSET_RESPONSE_SCHEMA = obj({ verdict: STR, riskProfile: STR, narrative: STR });
+
+function parseAiJsonText(rawText) {
   const cleaned = String(rawText || '')
     .trim()
     .replace(/^```json\s*/i, '')
@@ -419,7 +642,16 @@ function parseGeminiJsonText(rawText) {
   return JSON.parse(cleaned);
 }
 
-// Nomi leggibili delle metriche avanzate: Gemini riceve questi al posto dei nomi interni,
+function normalizeAiOptions(ai) {
+  const provider = AI_PROVIDER_LABELS[ai?.provider] ? ai.provider : 'gemini';
+  const apiKey = String(ai?.apiKey || '').trim();
+  if (!apiKey) throw new AiApiError('Chiave API mancante', 'INVALID_KEY');
+  const model = ai?.model
+    || (provider === 'anthropic' ? CLAUDE_MODEL_NAME : provider === 'openai' ? OPENAI_DEFAULT_MODEL : GEMINI_MODEL_NAME);
+  return { provider, apiKey, model };
+}
+
+// Nomi leggibili delle metriche avanzate: l'IA riceve questi al posto dei nomi interni,
 // altrimenti li ricopia nel testo mostrato all'utente (es. "annVol", "volRegime").
 const METRIC_LABELS = {
   sma50: 'media a 50 sedute',
@@ -447,7 +679,7 @@ const METRIC_LABELS = {
   dailyBars: 'sedute analizzate'
 };
 
-const GEMINI_PLAIN_TEXT_RULE = 'LINGUAGGIO: scrivi per un lettore non tecnico. Nei testi non citare mai i nomi dei campi del JSON (es. parole come "pnlPct" o "buyPrice"): usa sempre l\'espressione italiana corrispondente, es. "guadagno", "prezzo medio di acquisto".';
+const AI_PLAIN_TEXT_RULE = 'LINGUAGGIO: scrivi per un lettore non tecnico. Nei testi non citare mai i nomi dei campi del JSON (es. parole come "pnlPct" o "buyPrice"): usa sempre l\'espressione italiana corrispondente, es. "guadagno", "prezzo medio di acquisto".';
 
 function withReadableMetrics(context) {
   if (!context || !context.advancedMetrics) return context;
@@ -471,57 +703,18 @@ function replaceMetricCodes(text) {
 }
 
 /**
- * Valuta la composizione del portafoglio tramite Firebase AI Logic (Gemini Developer API)
- * con risposta JSON strutturata. In caso di errore restituisce { ok: false, error }.
+ * Valuta la composizione del portafoglio con l'IA online (chiave API dell'utente) e risposta JSON
+ * strutturata. ai = { provider, apiKey, model }.
+ * Restituisce { ok, provider, model, modelLabel, data } oppure { ok: false, error, code }.
  */
-export async function analyzePortfolioWithGemini(portfolioContext) {
+export async function analyzePortfolioWithAi(portfolioContext, ai) {
   try {
-    const ai = await ensureFirebaseAiReady();
-    const responseSchema = Schema.object({
-      properties: {
-        overallStatus: Schema.enumString({
-          enum: ['EQUILIBRATO', 'ATTENZIONE', 'SOVRAPPOSIZIONI', 'SBILANCIATO']
-        }),
-        overlaps: Schema.array({
-          items: Schema.object({
-            properties: {
-              severity: Schema.enumString({ enum: ['high', 'medium'] }),
-              message: Schema.string()
-            }
-          })
-        }),
-        sectorSummary: Schema.string(),
-        actionableTip: Schema.string(),
-        recommendedAdditions: Schema.array({
-          items: Schema.object({
-            properties: {
-              symbol: Schema.string(),
-              name: Schema.string(),
-              assetType: Schema.string(),
-              suggestedAllocationPct: Schema.number(),
-              suggestedBudgetEur: Schema.number(),
-              reason: Schema.string()
-            }
-          })
-        })
-      }
-    });
-
-    const model = getGenerativeModel(ai, {
-      model: GEMINI_MODEL_NAME,
-      generationConfig: {
-        temperature: 0.3,
-        maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
-        responseMimeType: 'application/json',
-        responseSchema
-      }
-    });
-
+    const { provider, apiKey, model } = normalizeAiOptions(ai);
     const prompt = [
       'Sei un analista finanziario quantitativo. Rispondi in italiano chiaro, conciso e professionale.',
       'Analizza questo portafoglio (pesi percentuali già calcolati, non inventare numeri diversi):',
       JSON.stringify(portfolioContext),
-      GEMINI_PLAIN_TEXT_RULE,
+      AI_PLAIN_TEXT_RULE,
       'Valuta rigorosamente:',
       '1) Sovrapposizioni tra azioni singole, ETF (anche look-through su indici/settori come S&P 500, Nasdaq 100, MSCI World, Semiconduttori, FTSE MIB) e certificati (sottostante diretto o worst-of). Se non ci sono sovrapposizioni, restituisci overlaps: [].',
       '2) Sbilanciamento verso un comparto/settore o area geografica.',
@@ -531,38 +724,21 @@ export async function analyzePortfolioWithGemini(portfolioContext) {
       '6) Se positionsCount === 0 (portafoglio appena creato, ancora vuoto): imposta overlaps: [], overallStatus: "EQUILIBRATO", descrivi in sectorSummary come strutturare il budgetEur in base a composizione, orizzonte e rischio, dai in actionableTip un consiglio operativo su come entrare gradualmente o dividere il capitale, e proponi in recommendedAdditions fino a 3 asset iniziali con relativa quota % e importo €.'
     ].join('\n');
 
-    const parsed = await generateGeminiJson(model, prompt);
-    return { ok: true, model: GEMINI_MODEL_NAME, data: parsed };
+    const parsed = await generateAiJson(provider, apiKey, model, prompt, { temperature: 0.3, schema: PORTFOLIO_RESPONSE_SCHEMA });
+    return { ok: true, provider, model, modelLabel: getAiModelLabel(model), data: parsed };
   } catch (err) {
-    console.warn('[Firebase AI Logic] Fallback locale portafoglio:', err);
-    return { ok: false, error: err?.message || String(err) };
+    console.warn('[IA online] Fallback locale portafoglio:', err);
+    return { ok: false, error: err?.message || String(err), code: err?.code || null };
   }
 }
 
 /**
- * Analisi approfondita di un singolo titolo (o portafoglio) tramite Firebase AI Logic.
+ * Analisi approfondita di un singolo titolo con l'IA online (chiave API dell'utente).
+ * ai = { provider, apiKey, model }.
  */
-export async function analyzeAssetWithGemini(assetContext) {
+export async function analyzeAssetWithAi(assetContext, ai) {
   try {
-    const ai = await ensureFirebaseAiReady();
-    const responseSchema = Schema.object({
-      properties: {
-        verdict: Schema.string(),
-        riskProfile: Schema.string(),
-        narrative: Schema.string()
-      }
-    });
-
-    const model = getGenerativeModel(ai, {
-      model: GEMINI_MODEL_NAME,
-      generationConfig: {
-        temperature: 0.35,
-        maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
-        responseMimeType: 'application/json',
-        responseSchema
-      }
-    });
-
+    const { provider, apiKey, model } = normalizeAiOptions(ai);
     const isRecentListing = Boolean(assetContext && assetContext.isRecentListing);
     const isOwned = Boolean(assetContext && assetContext.inPortfolio && assetContext.portfolioPosition);
     const modeInstructions = isRecentListing
@@ -589,16 +765,16 @@ export async function analyzeAssetWithGemini(assetContext) {
       'Basati esclusivamente sui dati tecnici, fondamentali e di portafoglio forniti (senza inventare prezzi o quote):',
       JSON.stringify(withReadableMetrics(assetContext)),
       'Se presente `metricheAvanzate` (calcolate su barre giornaliere), usale per motivare il giudizio su trend di lungo periodo e rischio. ADX misura la forza del trend, +DI e −DI la direzione; un rapporto di volatilità sopra 1 indica che la volatilità recente è più alta di quella annua; Sortino e Calmar sono rendimenti corretti per il rischio.',
-      GEMINI_PLAIN_TEXT_RULE,
+      AI_PLAIN_TEXT_RULE,
       ...modeInstructions
     ].join('\n');
 
-    const parsed = await generateGeminiJson(model, prompt);
+    const parsed = await generateAiJson(provider, apiKey, model, prompt, { temperature: 0.35, schema: ASSET_RESPONSE_SCHEMA });
     if (parsed && typeof parsed.narrative === 'string') parsed.narrative = replaceMetricCodes(parsed.narrative);
-    return { ok: true, model: GEMINI_MODEL_NAME, data: parsed };
+    return { ok: true, provider, model, modelLabel: getAiModelLabel(model), data: parsed };
   } catch (err) {
-    console.warn('[Firebase AI Logic] Fallback locale asset:', err);
-    return { ok: false, error: err?.message || String(err) };
+    console.warn('[IA online] Fallback locale asset:', err);
+    return { ok: false, error: err?.message || String(err), code: err?.code || null };
   }
 }
 

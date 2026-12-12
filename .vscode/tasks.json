@@ -2,7 +2,7 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "🚀 Deploy su Firebase Hosting (branch senza-gemini)",
+      "label": "🚀 Deploy su Firebase Hosting (branch main)",
       "type": "shell",
       "command": "gh workflow run firebase-deploy.yml",
       "group": {

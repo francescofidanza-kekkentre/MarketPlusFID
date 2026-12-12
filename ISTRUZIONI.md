@@ -53,7 +53,7 @@ La scheda **Valutazione IA: Conviene Investire?** elabora in tempo reale i dati 
 - **Badge Verdetto e Livello di Rischio**: riassume l'orientamento (*es. Acquisto, Accumulo Graduale, Neutro, Cautela*) e la fascia di volatilità (*Basso, Moderato, Alto*).
 - **Riepilogo Operativo**: spiega in linguaggio chiaro **perché può convenire**, **a cosa fare attenzione** e **cosa fare** in conclusione.
 - **Livelli Operativi Suggeriti**: mostra i prezzi indicativi di **Ingresso**, **Stop Loss** e **Target** con il relativo rapporto Rischio/Rendimento. Lo **Stop Loss** tiene conto dell'escursione media giornaliera (ATR): se il supporto è troppo vicino al prezzo, lo stop viene allargato a 2 ATR (entro il 12%) per non uscire sul normale rumore di mercato. Il **Target** è limitato a 3 volte il rischio (R/R massimo `1 : 3`), così un massimo lontano non diventa un obiettivo irrealistico.
-- **🔬 Metriche Avanzate** (calcolate sul dispositivo dai prezzi giornalieri, anche senza Gemini; la sezione si apre e chiude cliccando sul titolo):
+- **🔬 Metriche Avanzate** (calcolate sul dispositivo dai prezzi giornalieri, anche senza IA online; la sezione si apre e chiude cliccando sul titolo):
   - **Trend lungo (media 200 sedute)**: distanza % del prezzo dalla media a 200 sedute e stato *golden cross* / *death cross* (media 50 sopra o sotto la 200).
   - **Forza del trend (ADX 14)**: sopra **`25`** il trend è forte; **+DI / −DI** indicano se la spinta è rialzista o ribassista.
   - **Momentum 12-1 mesi**: rendimento da 12 mesi fa a 1 mese fa, escludendo l'ultimo mese più rumoroso.
@@ -63,6 +63,13 @@ La scheda **Valutazione IA: Conviene Investire?** elabora in tempo reale i dati 
   - **Sortino e Calmar**: rendimento dell'ultimo anno rapportato ai ribassi subiti (valori sopra **`1`** sono buoni).
   - **Sedute positive** e **Pressione volumi**: quota di chiusure in rialzo e di volumi scambiati nelle sedute in rialzo (accumulo) o in ribasso (distribuzione).
   - Il **Grado di Fiducia** combina analisi tecnica (25%), andamento della curva (25%), fondamentali (20%), trend di lungo periodo (15%) e rischio (15%); se lo storico non basta per una metrica, il suo peso viene ridistribuito.
+- **✦ IA ONLINE (dopo l'accesso, con la tua chiave API)**: quando hai effettuato l'accesso al tuo account compare il pulsante **`✦ IA ONLINE`**, che aggiunge un commento sull'asset scritto da un modello di intelligenza artificiale esterno (comprare, mantenere o alleggerire, oppure solo l'andamento per i titoli quotati da meno di un mese). Si distingue dall'**IA LOCAL**, cioè le valutazioni calcolate sul dispositivo senza chiave.
+  - Puoi scegliere il provider: **Gemini** (Google), **Claude** (Anthropic) o **ChatGPT** (OpenAI). La prima volta che premi il pulsante l'app ti chiede la **tua chiave API** del provider scelto, con le istruzioni per ottenerla:
+    - **Gemini**: su **Google AI Studio** (`aistudio.google.com/apikey`) premi *Create API key*; c'è un livello gratuito;
+    - **Claude**: sulla **Claude Console** (`platform.claude.com/settings/keys`) premi *Create Key*; l'uso è a pagamento con credito aggiunto in *Billing* (l'account è diverso da quello di claude.ai);
+    - **ChatGPT**: sulla pagina **API keys di OpenAI** (`platform.openai.com/api-keys`) premi *Create new secret key*; l'uso è a pagamento con credito prepagato (l'abbonamento ChatGPT Plus non include l'API).
+  - La chiave viene verificata (senza costi) e salvata **solo su questo dispositivo**, legata al tuo account: non va nel cloud né nel backup, quindi su un altro dispositivo va inserita di nuovo. Puoi salvare una chiave per ogni provider.
+  - Costi e limiti sono quelli del tuo account presso il provider. Se il provider rifiuta la chiave, l'app la dimentica e te la richiede al tentativo successivo; puoi anche cambiare provider, cambiare o rimuovere la chiave dalle **Impostazioni**.
 - **Collegamenti Rapidi**: sotto il grafico trovi i pulsanti rapidi per aprire lo stesso titolo su piattaforme esterne di analisi o broker.
 
 ---
@@ -113,7 +120,7 @@ Crea più portafogli, monitora P&L e pesi percentuali, verifica sovrapposizioni 
    - **Budget previsto (€)** da allocare.
    - **Profilo di rischio** (*Conservativo, Bilanciato, Aggressivo*).
 3. Selezionando un portafoglio vedi nella parte inferiore l'elenco completo degli asset in esso contenuti; puoi anche **ordinare** le posizioni per rendimento (`🏆 Migliori`) o alfabeticamente (`A-Z`).
-4. **Proposta automatica per un portafoglio vuoto**: apri il portafoglio e premi **`📐 Proponi composizione`** nel riquadro sotto il grafico. L'app analizza il mercato e propone 3 asset con la divisione del budget, senza IA e senza costi:
+4. **Proposta automatica per un portafoglio vuoto**: apri il portafoglio e premi **`📐 IA LOCAL`** nel riquadro sotto il grafico. L'app analizza il mercato e propone 3 asset con la divisione del budget, calcolati sul dispositivo senza chiave API e senza costi:
    - **Universo analizzato** (non la tua Watchlist): una selezione di strumenti liquidi e acquistabili dall'Italia, cioè grandi azioni USA ed europee, ETF UCITS azionari e sull'oro, ETF obbligazionari UCITS (titoli di Stato, societari, monetario) e le crypto principali. I **certificati** non hanno una fonte di mercato pubblica: per loro si usano quelli della tua Watchlist;
    - per ogni strumento scarica l'ultimo anno di prezzi giornalieri e calcola volatilità, ribasso massimo, rendimento a 1 anno, indice di Sortino e posizione rispetto alla media a 200 sedute. I risultati restano validi 12 ore, poi vengono ricalcolati. Uno strumento non scaricato viene riprovato dopo 30 minuti; se le fonti rispondono lentamente, dopo 45 secondi la proposta usa gli strumenti già pronti;
    - pesa queste misure secondo il **Profilo di rischio**: *Conservativo* privilegia bassa volatilità e ribassi contenuti, *Bilanciato* il rapporto tra rendimento e rischio, *Aggressivo* rendimento e trend. Con orizzonte di 3 o 6 mesi penalizza gli asset molto volatili;
@@ -129,12 +136,13 @@ Crea più portafogli, monitora P&L e pesi percentuali, verifica sovrapposizioni 
 ### Valutazione IA Composizione & Simulatore "What-If"
 - **1. Sovrapposizioni**: analizza automaticamente se stai accumulando esposizione sugli stessi titoli o indici tra azioni singole, ETF e certificati.
 - **2. Bilanciamento per Comparto**: mostra le percentuali di esposizione per settore/asset class e segnala eventuali squilibri eccessivi.
+- **✦ IA ONLINE** (dopo l'accesso, con la tua chiave API del provider scelto, come per l'analisi dell'asset): approfondisce sovrapposizioni e bilanciamento, dà un consiglio operativo e propone fino a 3 asset da aggiungere, scelti tra il pool di mercato della proposta automatica. Con un portafoglio vuoto propone come iniziare in base a composizione, orizzonte, budget e rischio.
 - **Simulatore "What-If"**:
   1. Inserisci l'importo di **nuova liquidità (€)** da investire (o usa i pulsanti rapidi `250€`, `500€`, `1.000€`, `2.500€`).
   2. Seleziona dal menu a tendina un titolo candidato non ancora presente in portafoglio.
   3. Verifica in anteprima il **nuovo peso** del titolo principale e la **nuova distribuzione settoriale** prima di effettuare l'acquisto reale.
 
 ### Impostazioni, Backup, Cloud & Installazione App
-- **Impostazioni (icona ingranaggio)**: scegli la **Valuta Base** (`EUR €` / `USD $`), la **Frequenza di aggiornamento automatico** (`5s`, `15s`, `60s`) e usa **Esporta / Importa Dati** per creare o ripristinare un backup completo in locale.
+- **Impostazioni (icona ingranaggio)**: scegli la **Valuta Base** (`EUR €` / `USD $`), la **Frequenza di aggiornamento automatico** (`5s`, `15s`, `60s`) e usa **Esporta / Importa Dati** per creare o ripristinare un backup completo in locale. Dopo l'accesso trovi anche la sezione **IA ONLINE: provider e chiave API**: scegli il provider usato dal pulsante `✦ IA ONLINE` (Gemini, Claude o ChatGPT), leggi come ottenere la sua chiave e inseriscila, cambiala o rimuovila da questo dispositivo.
 - **Account (icona profilo)**: effettua l'accesso per sincronizzare automaticamente portafogli, watchlist, note e impostazioni tra Desktop e Mobile, oppure forza il salvataggio manuale con **Sincronizza Adesso**.
 - **Installa App**: usa il pulsante **Installa App** nella barra superiore (o l'opzione del browser) per installare MarketPulse Pro come applicazione autonoma su PC, Mac, Chromebook, iOS e Android.

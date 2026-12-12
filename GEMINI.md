@@ -6,8 +6,8 @@
 2. **Nessun monitoraggio o task in background**: non avviare mai script o watcher in background per monitorare Git o `origin/main`.
 3. **Deploy su Firebase Hosting solo su richiesta esplicita**: esegui il deploy su Firebase Hosting (`https://marketpulsepro-682ff.web.app/`) **esclusivamente** quando è l'utente a chiederlo in chat, tramite:
    `gh workflow run firebase-deploy.yml`
-   - **Pubblica sempre il branch `senza-gemini`**: è la versione pubblica, con Gemini disattivato (`GEMINI_ENABLED = false` in `app.js` e `firebase-sync.js`) per non consumare il credito del proprietario. Non usare `firebase-tools deploy` dalla cartella locale: da `main` rimetterebbe Gemini sul sito pubblico.
-   - **Per pubblicare una novità**: prova su GitHub Pages, unisci `main` in `senza-gemini` (mai il contrario), tieni Gemini disattivato e usa numeri `?v=` più alti di quelli dei due branch.
+   - **Pubblica sempre il branch `main`**, l'unico rimasto. Non usare `firebase-tools deploy` dalla cartella locale: pubblicherebbe file non committati e salterebbe i controlli del workflow.
+   - **L'IA ONLINE (Gemini, Claude o ChatGPT) usa la chiave API personale di ogni utente**, chiesta al primo uso dopo l'accesso e salvata solo sul dispositivo. Non reintrodurre Firebase AI Logic (`firebase-ai.js`): consumerebbe il credito del proprietario, e il workflow blocca il deploy se lo trova.
    - **Prima la prova, poi il sito stabile**: un push su `main` aggiorna solo GitHub Pages (`https://francescofidanza-kekkentre.github.io/MarketPlusFID/`), usato come sito di prova. Firebase Hosting è il sito stabile e si pubblica solo a mano, dopo la prova. Commit e push li fa sempre l'utente.
    - **I due siti usano gli stessi dati Firestore**: le prove fatte con l'account principale modificano i portafogli veri.
    - **Regole Firestore escluse dal workflow**: non aggiungere `firestore:rules` al workflow; si pubblicano solo a mano e su richiesta.

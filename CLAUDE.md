@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-MarketPulse Pro: a no-build, vanilla-JS PWA for tracking stocks, ETFs, bonds, certificates and crypto, with charting, position sizing, multi-portfolio P&L (Italian tax regimes) and Gemini-based analysis. The UI, comments, logs and docs are in **Italian**. Keep new user-facing strings in Italian.
+MarketPulse Pro: a no-build, vanilla-JS PWA for tracking stocks, ETFs, bonds, certificates and crypto, with charting, position sizing, multi-portfolio P&L (Italian tax regimes) and "IA ONLINE" analysis (Gemini, Claude or ChatGPT with each user's own API key). The UI, comments, logs and docs are in **Italian**. Keep new user-facing strings in Italian.
 
 There is no package.json, bundler or test suite. Files are served as they are. `tools/check.py` is the only automated check.
 
@@ -31,8 +31,8 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 - **Consistency and syntax checks:** `python3 tools/check.py`. It exits with code 1 on failure and needs `node` on the PATH.
 - **Run locally (with the API proxy):** `python3 server.py`. It uses only the standard library and binds the first free port among 8080, 8000, 5000, 3000. At startup it refreshes every cached history.
 - **Refresh the history cache only:** `python3 server.py --sync` (or `--update`)
-- **Deploy to Firebase Hosting (only on request):** `gh workflow run firebase-deploy.yml`. It always publishes the pushed `senza-gemini` branch, whichever branch it is started from. This is also the default VS Code build task.
-- **Do not deploy Hosting from the local folder** with `firebase-tools deploy --only hosting`: from `main` it would put Gemini back on the public site.
+- **Deploy to Firebase Hosting (only on request):** `gh workflow run firebase-deploy.yml`. It always publishes the pushed `main` branch, whichever branch it is started from. This is also the default VS Code build task.
+- **Do not deploy Hosting from the local folder** with `firebase-tools deploy --only hosting`: it would publish uncommitted files and skip the workflow's checks.
 - **Deploy Firestore rules (only on request):** `npx --yes firebase-tools deploy --only firestore:rules --project marketpulsepro-682ff`
 
 ## Architecture
@@ -41,7 +41,15 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 - `index.html`: all markup and modals.
 - `app.js`: about 10k lines, one classic (non-module) script. It holds all logic: the global `AppState` object, `DEFAULT_ASSETS`, rendering, the canvas chart engine (main, RSI, MACD), indicators, the risk calculator, portfolios and the help guide.
 - `style.css`
-- `firebase-sync.js`: an ES module loaded lazily from `app.js` via `import('./firebase-sync.js?v=NN')`. It loads the Firebase SDK v11.9.1 from the gstatic CDN with dynamic imports and handles Auth, Firestore sync of the `/users/{uid}` doc, App Check (reCAPTCHA Enterprise), and Firebase AI Logic (Gemini) structured-JSON calls (`analyzePortfolioWithGemini`, `analyzeAssetWithGemini`).
+- `firebase-sync.js`: an ES module loaded lazily from `app.js` via `import('./firebase-sync.js?v=NN')`. It loads the Firebase SDK v11.9.1 from the gstatic CDN with dynamic imports and handles Auth, Firestore sync of the `/users/{uid}` doc, App Check (reCAPTCHA Enterprise), and the online-AI structured-JSON calls (`analyzePortfolioWithAi`, `analyzeAssetWithAi`, `verifyAiApiKey`).
+
+**The "IA ONLINE" analysis uses each user's own API key, never the owner's project.** Users pick the provider: Gemini, Claude or ChatGPT. The calls go straight from the browser to the provider's REST API with the user's key, and all three return structured JSON from one JSON Schema (converted to Gemini's OpenAPI subset by `toGeminiSchema`):
+  - Gemini: `generativelanguage.googleapis.com`, `gemini-3.8-flash`, key in `x-goog-api-key`.
+  - Claude: `api.anthropic.com/v1/messages`, `claude-opus-5-5`, `anthropic-version: 2026-10-21`, `anthropic-dangerous-direct-browser-access: true`, structured output via `output_config.format`, server-side refusal fallback (`fallbacks: "default"` with the `server-side-fallback-2026-07-01` beta). No `temperature` (rejected on this API version).
+  - ChatGPT: `api.openai.com/v1/chat/completions` with `response_format` `json_schema` `strict`. The model is chosen when the key is verified, from the key's `GET /v1/models` list (`pickOpenAiModel`), and stored with the key.
+- Do not bring back Firebase AI Logic (`firebase-ai.js`, `getGenerativeModel`, `GoogleAIBackend`): it bills the owner's Firebase project, and the deploy workflow refuses to publish if it finds it.
+- The `✦ IA ONLINE` buttons appear only after sign-in (`isOnlineAiAvailable()` in `app.js`). The first press opens `#modalAiKey` (provider menu, how-to text, key field), which verifies the key for free (`verifyAiApiKey`) and saves it. The settings modal has the same form (`#settingsAiRow`), where the menu also sets the active provider. The local, keyless analyses are labeled "IA LOCAL".
+- Keys are stored only on the device, in localStorage under `mp_ai_api_keys` as `{ uid: { provider, keys: { provider: key }, models: { provider: model } } }`. They are never synced to Firestore and never included in the backup export. A key the provider rejects (`INVALID_KEY`) is deleted, so the app asks again.
 - `firebase-config.js`: the default web config. A config saved in localStorage under `marketpulse_firebase_config` overrides it.
 
 **Cache busting** is manual (see workspace rule 1). `sw.js` is a deliberate "zero-cache" pass-through service worker: it purges CacheStorage and fetches with `no-store`. Don't add asset caching to it.
@@ -73,17 +81,14 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 
 There are two independent sites, published in two steps:
 1. **GitHub Pages is the test site.** GitHub rebuilds it from the root of `main` on every push. It does not use the `firebase.json` ignore list or headers.
-2. **Firebase Hosting is the stable site, open to other people.** `.github/workflows/firebase-deploy.yml` publishes it only when started by hand (GitHub > Actions > Deploy Firebase > Run workflow, or `gh workflow run firebase-deploy.yml`), and always from the `senza-gemini` branch. Do not add a `push` trigger back.
+2. **Firebase Hosting is the stable site, open to other people.** `.github/workflows/firebase-deploy.yml` publishes it only when started by hand (GitHub > Actions > Deploy Firebase > Run workflow, or `gh workflow run firebase-deploy.yml`), and always from the `main` branch. Do not add a `push` trigger back.
 
-**Branches:**
-- `main` is the development version, with Gemini.
-- `senza-gemini` is the public version. Gemini is off so that other people do not spend the owner's API credit: `GEMINI_ENABLED = false` in both `app.js` and `firebase-sync.js`, and no Gemini buttons or texts. The workflow stops if either flag is missing.
-- **To release:** test on GitHub Pages, merge `main` into `senza-gemini` (never the other way round), keep Gemini off, gate any new Gemini feature behind the flag, and give every changed file a `?v=` number higher than the one on both branches. Then the user commits, pushes and starts the workflow.
+**One branch:** `main` is the only branch and both sites publish it. The former `senza-gemini` branch (Gemini switched off) was retired when the online AI moved to per-user API keys. **To release:** test on GitHub Pages, then the user starts the workflow.
 
 **Both sites share the same Firestore data.** Signing in on the test site changes the user's real portfolios, and different versions can overwrite each other's data. Recommend testing signed out or with a second account, and a backup export before risky changes. After a deploy, check that the site serves the new `?v=` versions.
 
 **Rules for the workflow:**
 - **Hosting only.** Do not add `firestore:rules` to `--only`: the rules in this repo are stricter than the deployed ones and are published by hand, on request.
 - **Keep credentials out of the workspace.** The workspace is the folder that gets published, and the repo and its Actions logs are public. The key is written to `$RUNNER_TEMP`. Do not use `google-github-actions/auth` with its default settings: it writes `gha-creds-*.json` into the workspace, and on 2026-12-11 that put a private key online (since revoked).
-- **Keep the private-key check** that runs before the deploy command.
+- **Keep the private-key check** that runs before the deploy command, and the check that stops the deploy if Firebase AI Logic is back in the code.
 - The `FIREBASE_SERVICE_ACCOUNT` secret holds the JSON key of the `hosting-deploy` service account, whose only role is `roles/firebasehosting.admin`. Do not give it broader roles.

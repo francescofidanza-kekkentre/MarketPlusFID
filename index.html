@@ -25,7 +25,7 @@
   <link rel="apple-touch-icon-precomposed" href="apple-touch-icon.png">
 
   <title>MarketPulse Pro • Trading & Portfolio</title>
-  <link rel="stylesheet" href="style.css?v=76">
+  <link rel="stylesheet" href="style.css?v=77">
 </head>
 <body>
 
@@ -276,7 +276,7 @@
               <span class="ai-asset-tag" id="aiEvalAssetTag">NVDA • 1M</span>
             </div>
             <div class="ai-eval-badges">
-              <button type="button" class="ai-gemini-btn" id="btnGeminiAssetEval" title="Approfondisci analisi con Gemini (Firebase AI Logic)">✦ Gemini</button>
+              <button type="button" class="ai-gemini-btn" id="btnGeminiAssetEval" title="Approfondisci l'analisi con l'IA online: Gemini, Claude o ChatGPT, con la tua chiave API" style="display: none;">✦ IA ONLINE</button>
               <span class="ai-meta-pill" id="aiRiskProfileBadge">Rischio: Moderato</span>
               <span class="ai-verdict-pill rating-buy" id="aiVerdictBadge">ANALISI IN CORSO...</span>
             </div>
@@ -775,7 +775,7 @@
       </div>
 
       <p style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 12px;">
-        Imposta il profilo di <strong id="pfProfileModalName" style="color: #fff;">Portafoglio</strong> per personalizzare badge e suggerimenti Gemini:
+        Imposta il profilo di <strong id="pfProfileModalName" style="color: #fff;">Portafoglio</strong> per personalizzare badge e suggerimenti dell'IA:
       </p>
 
       <div class="calc-field-group">
@@ -971,7 +971,56 @@
         </div>
       </div>
 
+      <!-- IA ONLINE: provider e chiave API personale, visibile solo dopo l'accesso -->
+      <div class="calc-field-group" id="settingsAiRow" style="display: none;">
+        <label for="aiKeySettingsProvider">✦ IA ONLINE: provider e chiave API</label>
+        <div class="ai-key-box">
+          <select id="aiKeySettingsProvider" class="calc-input"></select>
+          <div class="ai-key-howto" id="aiKeySettingsHowto"></div>
+          <div class="ai-key-status" id="aiKeySettingsStatus">Nessuna chiave salvata: verrà chiesta al primo uso</div>
+          <input type="password" id="aiKeySettingsInput" class="calc-input" autocomplete="off" spellcheck="false" placeholder="Incolla qui la chiave">
+          <div id="aiKeySettingsFeedback" class="ai-key-feedback" style="display: none;"></div>
+          <div style="display: flex; gap: 6px; justify-content: flex-end;">
+            <button type="button" id="aiKeySettingsRemoveBtn" class="btn-secondary" style="font-size: 0.72rem; padding: 5px 10px; display: none;">Rimuovi chiave</button>
+            <button type="button" id="aiKeySettingsSaveBtn" class="btn-primary" style="font-size: 0.72rem; padding: 5px 10px;">Verifica e salva</button>
+          </div>
+          <div class="ai-key-note">Il provider scelto qui è quello usato dal pulsante ✦ IA ONLINE. Le chiavi restano solo su questo dispositivo, legate al tuo account: non vanno nel cloud né nel backup.</div>
+        </div>
+      </div>
+
       <button id="saveSettingsBtn" class="btn-primary" style="width: 100%; margin-top: 8px;">Salva Preferenze</button>
+    </div>
+  </div>
+
+  <!-- MODAL: chiave API dell'IA online (chiesta al primo uso del pulsante IA ONLINE) -->
+  <div class="modal-backdrop" id="modalAiKey">
+    <div class="modal-window" style="max-width: 480px;">
+      <div class="modal-header">
+        <h3 style="font-size: 1.1rem; font-weight: 700;">✦ IA ONLINE: la tua chiave API</h3>
+        <button class="modal-close" id="closeAiKeyModal">&times;</button>
+      </div>
+      <p style="font-size: 0.78rem; color: var(--text-secondary); line-height: 1.45; margin-bottom: 10px;">
+        L'IA online usa la tua chiave personale del provider che scegli: costi e limiti sono quelli del tuo account.
+        Senza chiave resta disponibile l'analisi <strong>IA LOCAL</strong>, calcolata sul dispositivo.
+      </p>
+      <div class="calc-field-group">
+        <label for="aiKeyModalProvider">Provider</label>
+        <select id="aiKeyModalProvider" class="calc-input"></select>
+      </div>
+      <div class="ai-key-howto" id="aiKeyModalHowto" style="margin-bottom: 10px;"></div>
+      <div class="calc-field-group">
+        <label for="aiKeyModalInput">Chiave API</label>
+        <input type="password" id="aiKeyModalInput" class="calc-input" autocomplete="off" spellcheck="false" placeholder="Incolla qui la chiave">
+      </div>
+      <p class="ai-key-note" style="margin-bottom: 10px;">
+        La chiave resta solo su questo dispositivo, legata al tuo account: non viene sincronizzata nel cloud né inclusa nel backup.
+        Puoi cambiare provider, chiave o rimuoverla dalle Impostazioni.
+      </p>
+      <div id="aiKeyModalFeedback" class="ai-key-feedback" style="display: none;"></div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+        <button type="button" id="aiKeyModalCancelBtn" class="btn-secondary">Annulla</button>
+        <button type="button" id="aiKeyModalSaveBtn" class="btn-primary">Verifica e salva</button>
+      </div>
     </div>
   </div>
 
@@ -1119,6 +1168,6 @@
   </div>
 
   <!-- Main JavaScript Logic -->
-  <script src="app.js?v=82"></script>
+  <script src="app.js?v=84"></script>
 </body>
 </html>

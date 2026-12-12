@@ -4144,3 +4144,27 @@ body {
 .metric-box .value.calc-over-limit {
   color: var(--color-warning);
 }
+
+/* IA ONLINE: modulo per provider e chiave API (impostazioni e finestra del primo uso) */
+.ai-key-box {
+  padding: 10px;
+  background: rgba(30, 41, 59, 0.5);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-key-howto {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.ai-key-howto a { color: #60a5fa; }
+.ai-key-status { font-size: 0.7rem; color: var(--text-muted); }
+.ai-key-note { font-size: 0.68rem; color: var(--text-muted); line-height: 1.4; }
+.ai-key-feedback { font-size: 0.74rem; }

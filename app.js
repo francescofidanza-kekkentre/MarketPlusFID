@@ -364,7 +364,7 @@ let isRemoteUpdateInProgress = false;
 async function getFirebaseModule() {
   if (FirebaseModule) return FirebaseModule;
   try {
-    FirebaseModule = await import('./firebase-sync.js?v=74');
+    FirebaseModule = await import('./firebase-sync.js?v=76');
     return FirebaseModule;
   } catch (err) {
     console.warn('[MarketPulse] Firebase sync module could not be loaded:', err);
@@ -2407,6 +2407,293 @@ function evaluatePortfolioCompositionAi(portfolioAssets, totalCurrentValueEur) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// IA ONLINE con la chiave API personale (Gemini, Claude o ChatGPT). È disponibile solo dopo
+// l'accesso; al primo uso l'app chiede la chiave del provider scelto, la verifica e la salva SOLO su
+// questo dispositivo, separata per utente. Non va su Firestore né nel backup esportato.
+// ---------------------------------------------------------------------------
+const AI_KEYS_STORAGE_KEY = 'mp_ai_api_keys'; // { [uid]: { provider, keys: { [provider]: chiave }, models: { [provider]: modello } } }
+const AI_PROVIDERS = {
+  gemini: {
+    label: 'Gemini (Google)',
+    short: 'Gemini',
+    placeholder: 'Incolla qui la chiave (inizia con AIza...)',
+    howto: 'Apri <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>, accedi con il tuo account Google e premi <strong>Create API key</strong>. C\'è un livello di utilizzo gratuito.'
+  },
+  anthropic: {
+    label: 'Claude (Anthropic)',
+    short: 'Claude',
+    placeholder: 'Incolla qui la chiave (inizia con sk-ant-...)',
+    howto: 'Apri la <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Claude Console</a>, crea un account (diverso da quello di claude.ai) e premi <strong>Create Key</strong>. L\'uso è a pagamento: aggiungi credito nella sezione <strong>Billing</strong>.'
+  },
+  openai: {
+    label: 'ChatGPT (OpenAI)',
+    short: 'ChatGPT',
+    placeholder: 'Incolla qui la chiave (inizia con sk-...)',
+    howto: 'Apri la pagina <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">API keys di OpenAI</a>, accedi e premi <strong>Create new secret key</strong>. L\'uso è a pagamento con credito prepagato (<strong>Billing</strong>): l\'abbonamento ChatGPT Plus non include l\'API.'
+  }
+};
+const AiAccess = { uid: null, pendingKeyRequest: null };
+// Numero di "sessione" di ogni modulo chiave: cresce quando la finestra si chiude o l'account cambia,
+// così una verifica arrivata in ritardo non salva più la chiave
+const AiKeyFormSession = { aiKeyModal: 0, aiKeySettings: 0 };
+
+function isOnlineAiAvailable() {
+  return Boolean(AiAccess.uid);
+}
+
+function loadAllAiSettings() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(AI_KEYS_STORAGE_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function getUserAiSettings() {
+  const raw = AiAccess.uid ? loadAllAiSettings()[AiAccess.uid] : null;
+  const settings = raw && typeof raw === 'object' ? raw : {};
+  return {
+    provider: AI_PROVIDERS[settings.provider] ? settings.provider : 'gemini',
+    keys: settings.keys && typeof settings.keys === 'object' ? settings.keys : {},
+    models: settings.models && typeof settings.models === 'object' ? settings.models : {}
+  };
+}
+
+function saveUserAiSettings(settings) {
+  if (!AiAccess.uid) return;
+  const all = loadAllAiSettings();
+  all[AiAccess.uid] = settings;
+  localStorage.setItem(AI_KEYS_STORAGE_KEY, JSON.stringify(all));
+  updateOnlineAiUI();
+}
+
+function getActiveAiProvider() {
+  return getUserAiSettings().provider;
+}
+
+function getAiApiKey(provider) {
+  const key = getUserAiSettings().keys[provider];
+  return typeof key === 'string' && key.trim() ? key.trim() : null;
+}
+
+function setActiveAiProvider(provider) {
+  if (!AiAccess.uid || !AI_PROVIDERS[provider]) return;
+  const settings = getUserAiSettings();
+  if (settings.provider === provider) return;
+  settings.provider = provider;
+  saveUserAiSettings(settings);
+}
+
+function saveAiApiKey(provider, key, model) {
+  if (!AiAccess.uid || !AI_PROVIDERS[provider]) return;
+  const settings = getUserAiSettings();
+  settings.provider = provider;
+  settings.keys[provider] = String(key).trim();
+  if (model) settings.models[provider] = model;
+  saveUserAiSettings(settings);
+}
+
+function clearAiApiKey(provider) {
+  if (!AiAccess.uid) return;
+  const settings = getUserAiSettings();
+  delete settings.keys[provider];
+  delete settings.models[provider];
+  saveUserAiSettings(settings);
+}
+
+function setOnlineAiUser(uid) {
+  if (AiAccess.uid === (uid || null)) return;
+  AiAccess.uid = uid || null;
+  closeAiKeyModal(null);
+  AiKeyFormSession.aiKeySettings++;
+  // Le analisi dell'account precedente non vanno mostrate al nuovo: si svuota la cache
+  // (le analisi ancora in corso vengono scartate perché controllano l'account all'arrivo)
+  GeminiHybridState.portfolio = { key: null, data: null, model: null, loading: false, error: null };
+  GeminiHybridState.assets = {};
+  GeminiHybridState.assetErrors = {};
+  const settingsInput = document.getElementById('aiKeySettingsInput');
+  if (settingsInput) settingsInput.value = '';
+  setAiKeyFeedback('aiKeySettings', '');
+  updateOnlineAiUI();
+}
+
+// Etichetta del modello usato, es. "Claude Opus 5.5" (senza caricare il modulo)
+function getOnlineAiSourceLabel(res) {
+  if (res && res.modelLabel) return res.modelLabel;
+  const provider = res && res.provider;
+  return AI_PROVIDERS[provider] ? AI_PROVIDERS[provider].short : 'IA online';
+}
+
+// Compila le istruzioni e lo stato del modulo chiave (finestra o impostazioni) per un provider
+function renderAiKeyForm(prefix, provider) {
+  const meta = AI_PROVIDERS[provider] || AI_PROVIDERS.gemini;
+  const select = document.getElementById(`${prefix}Provider`);
+  if (select && select.value !== provider) select.value = provider;
+  const howto = document.getElementById(`${prefix}Howto`);
+  if (howto) howto.innerHTML = `<strong>Come ottenere la chiave:</strong> ${meta.howto}`;
+  const input = document.getElementById(`${prefix}Input`);
+  if (input) input.placeholder = meta.placeholder;
+  const status = document.getElementById(`${prefix}Status`);
+  const hasKey = Boolean(getAiApiKey(provider));
+  if (status) status.textContent = hasKey ? `Chiave ${meta.short} salvata su questo dispositivo` : `Nessuna chiave ${meta.short} salvata: verrà chiesta al primo uso`;
+  const removeBtn = document.getElementById(`${prefix}RemoveBtn`);
+  if (removeBtn) removeBtn.style.display = hasKey ? '' : 'none';
+}
+
+function setAiKeyFeedback(prefix, msg, ok) {
+  const feedback = document.getElementById(`${prefix}Feedback`);
+  if (!feedback) return;
+  feedback.textContent = msg || '';
+  feedback.style.display = msg ? 'block' : 'none';
+  feedback.style.color = ok ? '#4ade80' : '#f87171';
+}
+
+// Mostra o nasconde i comandi IA online secondo l'accesso e aggiorna la sezione nelle impostazioni
+function updateOnlineAiUI(rerender = true) {
+  const available = isOnlineAiAvailable();
+  const assetBtn = document.getElementById('btnGeminiAssetEval');
+  if (assetBtn) assetBtn.style.display = available ? '' : 'none';
+  const row = document.getElementById('settingsAiRow');
+  if (row) row.style.display = available ? '' : 'none';
+  if (available) renderAiKeyForm('aiKeySettings', getActiveAiProvider());
+  if (rerender) renderPortfolioAiAnalysisSection();
+}
+
+// Restituisce { provider, apiKey, model } del provider attivo, chiedendo la chiave se manca;
+// null se l'utente annulla
+async function ensureOnlineAi() {
+  const uid = AiAccess.uid;
+  const provider = getActiveAiProvider();
+  const apiKey = getAiApiKey(provider);
+  if (apiKey) return { uid, provider, apiKey, model: getUserAiSettings().models[provider] || null };
+  const saved = await openAiKeyModal(provider);
+  if (!saved || AiAccess.uid !== uid) return null;
+  return { uid, provider: saved.provider, apiKey: saved.apiKey, model: saved.model || null };
+}
+
+function openAiKeyModal(provider) {
+  const modal = document.getElementById('modalAiKey');
+  if (!modal || !AiAccess.uid) return Promise.resolve(null);
+  if (AiAccess.pendingKeyRequest) {
+    if (modal.classList.contains('open')) return AiAccess.pendingKeyRequest.promise;
+    // La finestra è stata chiusa in altro modo (es. Esc): la richiesta precedente si considera annullata
+    AiAccess.pendingKeyRequest.resolve(null);
+    AiAccess.pendingKeyRequest = null;
+  }
+  const input = document.getElementById('aiKeyModalInput');
+  if (input) input.value = '';
+  setAiKeyFeedback('aiKeyModal', '');
+  renderAiKeyForm('aiKeyModal', AI_PROVIDERS[provider] ? provider : getActiveAiProvider());
+  let resolveFn;
+  const promise = new Promise(resolve => { resolveFn = resolve; });
+  AiAccess.pendingKeyRequest = { promise, resolve: resolveFn };
+  modal.classList.add('open');
+  if (input) setTimeout(() => input.focus(), 50);
+  return promise;
+}
+
+function closeAiKeyModal(result) {
+  const modal = document.getElementById('modalAiKey');
+  if (modal) modal.classList.remove('open');
+  AiKeyFormSession.aiKeyModal++;
+  const pending = AiAccess.pendingKeyRequest;
+  AiAccess.pendingKeyRequest = null;
+  if (pending) pending.resolve(result);
+}
+
+// Verifica e salva la chiave scritta nel modulo indicato; restituisce { provider, apiKey, model } o null
+async function submitAiKeyForm(prefix) {
+  const select = document.getElementById(`${prefix}Provider`);
+  const input = document.getElementById(`${prefix}Input`);
+  const saveBtn = document.getElementById(`${prefix}SaveBtn`);
+  const provider = AI_PROVIDERS[select?.value] ? select.value : getActiveAiProvider();
+  const key = String(input?.value || '').trim();
+  if (!key) {
+    setAiKeyFeedback(prefix, 'Incolla la chiave API.', false);
+    return null;
+  }
+  // La verifica vale solo per l'account e la finestra da cui è partita
+  const startUid = AiAccess.uid;
+  const startSession = AiKeyFormSession[prefix];
+  const stillCurrent = () => AiAccess.uid === startUid && AiKeyFormSession[prefix] === startSession;
+  if (!startUid) return null;
+  if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '⏳ Verifica in corso...'; }
+  try {
+    const mod = await getFirebaseModule();
+    if (!mod || typeof mod.verifyAiApiKey !== 'function') throw new Error('Modulo IA online non caricato');
+    const res = await mod.verifyAiApiKey(provider, key);
+    if (!stillCurrent()) return null;
+    if (!res.ok) {
+      setAiKeyFeedback(prefix, res.error || 'Chiave non valida', false);
+      return null;
+    }
+    saveAiApiKey(provider, key, res.model);
+    if (input) input.value = '';
+    setAiKeyFeedback(prefix, `Chiave ${AI_PROVIDERS[provider].short} valida e salvata.`, true);
+    return { provider, apiKey: key, model: res.model || null };
+  } catch (err) {
+    if (stillCurrent()) setAiKeyFeedback(prefix, err?.message || 'Verifica non riuscita', false);
+    return null;
+  } finally {
+    if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Verifica e salva'; }
+  }
+}
+
+async function submitAiKeyModal() {
+  const saved = await submitAiKeyForm('aiKeyModal');
+  if (saved) closeAiKeyModal(saved);
+}
+
+// Una chiave rifiutata dal provider viene dimenticata: al prossimo tentativo l'app la richiede.
+// Si cancella solo se è ancora la stessa chiave dello stesso account (nel frattempo l'utente
+// potrebbe averla sostituita o aver cambiato account).
+function handleOnlineAiErrorCode(code, ai) {
+  if (code !== 'INVALID_KEY' || !ai || !ai.provider) return;
+  if (AiAccess.uid !== ai.uid || getAiApiKey(ai.provider) !== ai.apiKey) return;
+  clearAiApiKey(ai.provider);
+}
+
+function setupOnlineAiKeyUI() {
+  const options = Object.entries(AI_PROVIDERS)
+    .map(([id, meta]) => `<option value="${id}">${meta.label}</option>`).join('');
+  ['aiKeyModal', 'aiKeySettings'].forEach(prefix => {
+    const select = document.getElementById(`${prefix}Provider`);
+    if (select) select.innerHTML = options;
+    const input = document.getElementById(`${prefix}Input`);
+    const submit = prefix === 'aiKeyModal' ? submitAiKeyModal : () => submitAiKeyForm(prefix);
+    if (input) input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+    const saveBtn = document.getElementById(`${prefix}SaveBtn`);
+    if (saveBtn) saveBtn.addEventListener('click', submit);
+  });
+  // Nella finestra il menu cambia solo le istruzioni; il provider diventa attivo quando la chiave è salvata
+  const modalSelect = document.getElementById('aiKeyModalProvider');
+  if (modalSelect) modalSelect.addEventListener('change', () => {
+    setAiKeyFeedback('aiKeyModal', '');
+    renderAiKeyForm('aiKeyModal', modalSelect.value);
+  });
+  // Nelle impostazioni il menu sceglie il provider usato dal pulsante IA ONLINE
+  const settingsSelect = document.getElementById('aiKeySettingsProvider');
+  if (settingsSelect) settingsSelect.addEventListener('change', () => {
+    AiKeyFormSession.aiKeySettings++; // una verifica ancora in corso non deve annullare la scelta
+    setAiKeyFeedback('aiKeySettings', '');
+    setActiveAiProvider(settingsSelect.value);
+    renderAiKeyForm('aiKeySettings', settingsSelect.value);
+  });
+  const removeBtn = document.getElementById('aiKeySettingsRemoveBtn');
+  if (removeBtn) removeBtn.addEventListener('click', () => {
+    AiKeyFormSession.aiKeySettings++; // una verifica ancora in corso non deve ripristinare la chiave
+    clearAiApiKey(getActiveAiProvider());
+    setAiKeyFeedback('aiKeySettings', 'Chiave rimossa da questo dispositivo.', true);
+  });
+  ['aiKeyModalCancelBtn', 'closeAiKeyModal'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', () => closeAiKeyModal(null));
+  });
+  updateOnlineAiUI(false);
+}
+
 const GeminiHybridState = {
   portfolio: { key: null, data: null, model: null, loading: false, error: null },
   assets: {}, // keyed by `${symbol}_${timeframe}`
@@ -2432,7 +2719,9 @@ function getPortfolioCacheKey(portfolioAssets, totalCurrentValueEur) {
 }
 
 async function runGeminiPortfolioEvaluation() {
-  if (GeminiHybridState.portfolio.loading) return;
+  if (!isOnlineAiAvailable() || GeminiHybridState.portfolio.loading) return;
+  const ai = await ensureOnlineAi();
+  if (!ai || GeminiHybridState.portfolio.loading) return;
   const entries = getPortfolioAssetsWithPos();
   // Fotografia presa prima delle attese: se l'utente cambia portafoglio durante il caricamento,
   // profilo, titoli posseduti e candidati restano quelli del portafoglio analizzato.
@@ -2455,8 +2744,8 @@ async function runGeminiPortfolioEvaluation() {
 
   try {
     const mod = await getFirebaseModule();
-    if (!mod || typeof mod.analyzePortfolioWithGemini !== 'function') {
-      throw new Error('Modulo Firebase AI Logic non caricato');
+    if (!mod || typeof mod.analyzePortfolioWithAi !== 'function') {
+      throw new Error('Modulo IA online non caricato');
     }
 
     const holdingsPayload = entries.map(({ asset, pos }) => {
@@ -2479,7 +2768,7 @@ async function runGeminiPortfolioEvaluation() {
     // della proposta automatica. Si attende al massimo GEMINI_POOL_MAX_WAIT_MS; se il mercato non
     // è raggiungibile si torna agli asset della watchlist.
     const poolEntries = await getMarketPoolEntries(activePf, { excludeSymbols: heldSymbols, maxWaitMs: GEMINI_POOL_MAX_WAIT_MS }).catch(err => {
-      console.warn('[Gemini] Pool di mercato non disponibile:', err);
+      console.warn('[IA online] Pool di mercato non disponibile:', err);
       return [];
     });
     const allowedTypes = getLocalPlanCategories(activePf);
@@ -2503,7 +2792,10 @@ async function runGeminiPortfolioEvaluation() {
       })
       .slice(0, 60)
       .map(a => ({ symbol: a.symbol, name: a.name, type: a.type }));
-    const res = await mod.analyzePortfolioWithGemini({
+    // Durante l'attesa del pool l'utente può essere uscito o aver cambiato account: niente chiamata
+    // con la chiave dell'account precedente
+    if (AiAccess.uid !== ai.uid) return;
+    const res = await mod.analyzePortfolioWithAi({
       positionsCount: holdingsPayload.length,
       portfolioProfile: {
         name: activePf.name,
@@ -2518,21 +2810,24 @@ async function runGeminiPortfolioEvaluation() {
         weightPct: Number(s.weightPct.toFixed(1))
       })),
       availableCandidates
-    });
+    }, ai);
+    if (AiAccess.uid !== ai.uid) return;
 
     if (res && res.ok && res.data) {
       attachPoolAssetsToSuggestions(res.data.recommendedAdditions, poolEntries);
       GeminiHybridState.portfolio = {
         key: cacheKey,
         data: res.data,
-        model: res.model || 'gemini-3.8-flash',
+        model: getOnlineAiSourceLabel(res),
         loading: false,
         error: null
       };
     } else {
-      throw new Error(res?.error || 'Servizio Gemini non disponibile');
+      handleOnlineAiErrorCode(res?.code, ai);
+      throw new Error(res?.error || 'Servizio IA online non disponibile');
     }
   } catch (err) {
+    if (AiAccess.uid !== ai.uid) return;
     GeminiHybridState.portfolio = {
       key: cacheKey,
       data: null,
@@ -2731,8 +3026,11 @@ function refreshSelectedAssetAiEvaluation() {
 }
 
 async function runGeminiAssetEvaluation() {
+  if (!isOnlineAiAvailable()) return;
   const asset = AppState.selectedAsset;
   if (!asset) return;
+  const ai = await ensureOnlineAi();
+  if (!ai || AppState.selectedAsset !== asset) return;
   const btn = document.getElementById('btnGeminiAssetEval');
   const verdictEl = document.getElementById('aiVerdictBadge');
   const riskEl = document.getElementById('aiRiskProfileBadge');
@@ -2746,18 +3044,18 @@ async function runGeminiAssetEvaluation() {
 
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ Gemini...';
+    btn.textContent = '⏳ IA ONLINE...';
   }
 
   try {
     const mod = await getFirebaseModule();
-    if (!mod || typeof mod.analyzeAssetWithGemini !== 'function') {
-      throw new Error('Modulo Firebase AI Logic non caricato');
+    if (!mod || typeof mod.analyzeAssetWithAi !== 'function') {
+      throw new Error('Modulo IA online non caricato');
     }
 
     const fund = asset.fundamentals || null;
     const cert = asset.certificateData || null;
-    // Metriche avanzate offline passate anche a Gemini (arrotondate, solo quelle disponibili)
+    // Metriche avanzate offline passate anche all'IA online (arrotondate, solo quelle disponibili)
     let advancedMetrics = null;
     if (!maturity.isTooYoung && asset.type !== 'certificate') {
       const adv = computeAdvancedAssetMetrics(getDailySeriesForAsset(asset, bars), { isCrypto: asset.type === 'crypto' });
@@ -2810,23 +3108,26 @@ async function runGeminiAssetEvaluation() {
       } : null
     };
 
-    const res = await mod.analyzeAssetWithGemini(payload);
+    const res = await mod.analyzeAssetWithAi(payload, ai);
+    if (AiAccess.uid !== ai.uid) return;
     if (res && res.ok && res.data) {
       delete GeminiHybridState.assetErrors[cacheKey];
-      GeminiHybridState.assets[cacheKey] = res.data;
+      GeminiHybridState.assets[cacheKey] = { ...res.data, sourceLabel: getOnlineAiSourceLabel(res) };
       if (verdictEl && res.data.verdict) verdictEl.textContent = `✦ ${res.data.verdict}`;
       if (riskEl && res.data.riskProfile) riskEl.textContent = res.data.riskProfile;
       if (narrativeEl && res.data.narrative) {
         const modeTag = maturity.isTooYoung
           ? 'Andamento da Quotazione'
           : (pfCtx.inPortfolio ? 'Gestione Posizione' : 'Valutazione Acquisto');
-        narrativeEl.innerHTML = `<span class="ai-gemini-source-tag">✦ Gemini 3.8 Flash • ${modeTag}</span> ${escapePortfolioHtml(res.data.narrative)}`;
+        narrativeEl.innerHTML = `<span class="ai-gemini-source-tag">✦ ${escapePortfolioHtml(getOnlineAiSourceLabel(res))} • ${modeTag}</span> ${escapePortfolioHtml(res.data.narrative)}`;
       }
-      if (btn) btn.textContent = '✦ Gemini ✓';
+      if (btn) btn.textContent = '✦ IA ONLINE ✓';
     } else {
-      throw new Error(res?.error || 'Gemini non disponibile');
+      handleOnlineAiErrorCode(res?.code, ai);
+      throw new Error(res?.error || 'IA online non disponibile');
     }
   } catch (err) {
+    if (AiAccess.uid !== ai.uid) return;
     console.warn('[Hybrid AI] Fallback locale mantenuto:', err);
     GeminiHybridState.assetErrors[cacheKey] = err?.message || 'Errore sconosciuto';
     if (narrativeEl) {
@@ -2838,12 +3139,15 @@ async function runGeminiAssetEvaluation() {
       narrativeEl.appendChild(note);
     }
     if (btn) {
-      btn.textContent = '✦ Fallback Locale';
+      btn.textContent = '✦ Uso IA LOCAL';
       btn.title = GeminiHybridState.assetErrors[cacheKey];
-      setTimeout(() => { if (btn) btn.textContent = '✦ Gemini'; }, 3000);
+      setTimeout(() => { if (btn) btn.textContent = '✦ IA ONLINE'; }, 3000);
     }
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn) {
+      btn.disabled = false;
+      if (AiAccess.uid !== ai.uid) btn.textContent = '✦ IA ONLINE';
+    }
   }
 }
 
@@ -3423,9 +3727,9 @@ function renderLocalPortfolioPlanBlock(emptyKey) {
   return `
     <div class="port-ai-local-plan">
       <div class="port-ai-comp-header">
-        <span class="port-ai-comp-label">📐 Proposta automatica dal mercato (calcolata sul dispositivo, senza IA)</span>
+        <span class="port-ai-comp-label">📐 IA LOCAL: proposta automatica dal mercato (calcolata sul dispositivo, senza chiave API)</span>
         <button type="button" class="ai-gemini-btn" id="btnLocalPortfolioPlan" ${st.loading ? 'disabled' : ''}>
-          ${st.loading ? '⏳ Calcolo...' : (hasPlan ? '📐 Ricalcola' : '📐 Proponi composizione')}
+          ${st.loading ? '⏳ Calcolo...' : (hasPlan ? '📐 Ricalcola' : '📐 IA LOCAL')}
         </button>
       </div>
       ${st.loading ? `
@@ -3547,21 +3851,21 @@ function renderPortfolioAiAnalysisSection() {
         <div class="port-ai-comp-header">
           <span class="port-ai-comp-title">
             <span class="ai-spark-icon">✦</span>
-            ${hasGemini ? `Piano Gemini: ${escapePortfolioHtml(activePf.name)}` : `Progetta Portafoglio con Gemini`}
+            ${hasGemini ? `Piano IA online: ${escapePortfolioHtml(activePf.name)}` : (isOnlineAiAvailable() ? `Progetta Portafoglio con l'IA online` : `Profilo Portafoglio: ${escapePortfolioHtml(activePf.name)}`)}
           </span>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <span class="port-profile-chip">📊 ${escapePortfolioHtml(formatPortfolioCompositionLabel(activePf.composition))}</span>
             <span class="port-profile-chip">⏱ ${escapePortfolioHtml(activePf.horizon || '>12 MESI')}</span>
             <span class="port-profile-chip">💰 € ${(activePf.budgetEur || 2000).toLocaleString('it-IT')}</span>
             <span class="port-profile-chip">🛡️ ${escapePortfolioHtml(formatPortfolioRiskLabel(activePf.riskProfile))}</span>
-            <button type="button" class="ai-gemini-btn" id="btnGeminiPortfolioEval" ${isGemLoading ? 'disabled' : ''}>
-              ${isGemLoading ? '⏳ Gemini...' : (hasGemini ? '✦ Aggiorna' : '✦ Progetta con Gemini')}
-            </button>
+            ${isOnlineAiAvailable() ? `<button type="button" class="ai-gemini-btn" id="btnGeminiPortfolioEval" ${isGemLoading ? 'disabled' : ''}>
+              ${isGemLoading ? '⏳ IA ONLINE...' : (hasGemini ? '✦ Aggiorna' : '✦ IA ONLINE')}
+            </button>` : ''}
           </div>
         </div>
         ${isGemLoading ? `
           <div class="port-ai-comp-text" style="margin-top:8px;">
-            ⏳ Gemini sta progettando la composizione ideale per <strong>${escapePortfolioHtml(activePf.name)}</strong> (${escapePortfolioHtml(formatPortfolioCompositionLabel(activePf.composition))} • ${escapePortfolioHtml(activePf.horizon || '>12 MESI')})...
+            ⏳ L'IA online (${escapePortfolioHtml(AI_PROVIDERS[getActiveAiProvider()].short)}) sta progettando la composizione ideale per <strong>${escapePortfolioHtml(activePf.name)}</strong> (${escapePortfolioHtml(formatPortfolioCompositionLabel(activePf.composition))} • ${escapePortfolioHtml(activePf.horizon || '>12 MESI')})...
           </div>
         ` : (hasGemini ? `
           <div class="port-ai-wide-grid">
@@ -3571,7 +3875,7 @@ function renderPortfolioAiAnalysisSection() {
             </div>
             ${gemState.data.actionableTip ? `
               <div class="port-ai-comp-item port-ai-item-gemini">
-                <div class="port-ai-comp-label">2. ✦ Consiglio Gemini</div>
+                <div class="port-ai-comp-label">2. ✦ Consiglio IA online${gemState.model ? ` (${escapePortfolioHtml(gemState.model)})` : ''}</div>
                 <div class="port-ai-comp-text port-ai-gemini-text">${escapePortfolioHtml(gemState.data.actionableTip)}</div>
               </div>
             ` : ''}
@@ -3584,7 +3888,9 @@ function renderPortfolioAiAnalysisSection() {
           </div>
         ` : `
           <div class="port-ai-comp-text" style="margin-top:6px;">
-            Portafoglio ancora vuoto. Premi <strong>✦ Progetta con Gemini</strong> per ottenere una proposta di allocazione su misura per <strong>${escapePortfolioHtml(formatPortfolioCompositionLabel(activePf.composition))}</strong> (${escapePortfolioHtml(activePf.horizon || '>12 MESI')}) con i 3 migliori asset da inserire.
+            ${isOnlineAiAvailable()
+              ? `Portafoglio ancora vuoto. Premi <strong>✦ IA ONLINE</strong> per ottenere una proposta di allocazione su misura per <strong>${escapePortfolioHtml(formatPortfolioCompositionLabel(activePf.composition))}</strong> (${escapePortfolioHtml(activePf.horizon || '>12 MESI')}) con i 3 migliori asset da inserire. La prima volta ti verrà chiesta la chiave API del provider scelto (Gemini, Claude o ChatGPT). Senza chiave puoi usare <strong>📐 IA LOCAL</strong> qui sotto.`
+              : 'Portafoglio ancora vuoto. Aggiungi la prima posizione per vedere qui la valutazione della composizione: sovrapposizioni tra titoli e bilanciamento per comparto. Accedi al tuo account per usare anche l\'IA online (Gemini, Claude o ChatGPT) con la tua chiave API.'}
           </div>
         `)}
         ${gemError ? `
@@ -3635,12 +3941,12 @@ function renderPortfolioAiAnalysisSection() {
       <div class="port-ai-comp-header">
         <span class="port-ai-comp-title">
           <span class="ai-spark-icon">✦</span>
-          ${hasGemini ? 'Valutazione Gemini Composizione Portafoglio' : 'Valutazione IA Composizione Portafoglio'}
+          ${hasGemini ? 'Valutazione IA Online Composizione Portafoglio' : 'Valutazione IA Composizione Portafoglio'}
         </span>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" class="ai-gemini-btn" id="btnGeminiPortfolioEval" ${isGemLoading ? 'disabled' : ''} title="Analisi approfondita tramite Firebase AI Logic (Gemini)">
-            ${isGemLoading ? '⏳ Gemini...' : (hasGemini ? '✦ Aggiorna' : '✦ Gemini')}
-          </button>
+          ${isOnlineAiAvailable() ? `<button type="button" class="ai-gemini-btn" id="btnGeminiPortfolioEval" ${isGemLoading ? 'disabled' : ''} title="Analisi approfondita con l'IA online (Gemini, Claude o ChatGPT, con la tua chiave API)">
+            ${isGemLoading ? '⏳ IA ONLINE...' : (hasGemini ? '✦ Aggiorna' : '✦ IA ONLINE')}
+          </button>` : ''}
           <span class="port-ai-comp-badge ${effectiveBadge.cls}">${effectiveBadge.label}</span>
         </div>
       </div>
@@ -3663,13 +3969,13 @@ function renderPortfolioAiAnalysisSection() {
         </div>
         ${hasGemini && gemState.data.actionableTip ? `
           <div class="port-ai-comp-item port-ai-item-gemini">
-            <div class="port-ai-comp-label">3. ✦ Consiglio Gemini</div>
+            <div class="port-ai-comp-label">3. ✦ Consiglio IA online${gemState.model ? ` (${escapePortfolioHtml(gemState.model)})` : ''}</div>
             <div class="port-ai-comp-text port-ai-gemini-text">${escapePortfolioHtml(gemState.data.actionableTip)}</div>
           </div>
         ` : ''}
         ${hasGemini && Array.isArray(gemState.data.recommendedAdditions) && gemState.data.recommendedAdditions.length > 0 ? `
           <div class="port-ai-comp-item port-ai-item-suggestions">
-            <div class="port-ai-comp-label">4. ✦ Migliori 3 Asset da Aggiungere (su base Consiglio Gemini)</div>
+            <div class="port-ai-comp-label">4. ✦ Migliori 3 Asset da Aggiungere (su base Consiglio IA online)</div>
             <div class="port-ai-suggestions-grid">
               ${gemState.data.recommendedAdditions.slice(0, 3).map(item => {
                 const rawSym = String(item.symbol || '').trim();
@@ -4029,7 +4335,7 @@ function renderPortfolioSimulatorPane() {
     optionItems.push({
       symbol: sym,
       label: `✦ ${sym} — ${s.name || (inApp ? inApp.name : '')} (${s.assetType || (inApp ? inApp.type.toUpperCase() : 'AI')})`,
-      sector: inApp ? getAssetCompartmentInfo(inApp).sector : (s.assetType || 'Diversificazione Gemini'),
+      sector: inApp ? getAssetCompartmentInfo(inApp).sector : (s.assetType || 'Diversificazione IA online'),
       isGemini: true
     });
   });
@@ -4090,7 +4396,7 @@ function renderPortfolioSimulatorPane() {
     <div class="port-right-card">
       <div class="port-right-title">
         <span>Simulatore "What-If"</span>
-        ${chosen?.isGemini ? '<span class="port-sim-badge">✦ Da Gemini</span>' : ''}
+        ${chosen?.isGemini ? '<span class="port-sim-badge">✦ Da IA online</span>' : ''}
       </div>
 
       <div class="calc-field-group" style="margin-bottom:10px;">
@@ -4107,7 +4413,7 @@ function renderPortfolioSimulatorPane() {
       </div>
 
       <div class="calc-field-group" style="margin-bottom:4px;">
-        <label>Asset da Aggiungere<span class="helper">${gemSuggestions.length > 0 ? 'Consigli Gemini in cima' : 'Titoli disponibili'}</span></label>
+        <label>Asset da Aggiungere<span class="helper">${gemSuggestions.length > 0 ? 'Consigli IA online in cima' : 'Titoli disponibili'}</span></label>
         <select id="portSimAssetSelect" class="port-sim-select">
           ${optionItems.map(o => `
             <option value="${escapePortfolioHtml(o.symbol)}" ${o.symbol === PortfolioSimState.selectedSymbol ? 'selected' : ''}>
@@ -6936,11 +7242,11 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
       if (riskBadgeEl && cachedCertGem.riskProfile) riskBadgeEl.textContent = cachedCertGem.riskProfile;
       if (narrativeEl && cachedCertGem.narrative) {
         const modeTag = pfCtx.inPortfolio ? 'Gestione Posizione' : 'Valutazione Acquisto';
-        narrativeEl.innerHTML = `<span class="ai-gemini-source-tag">✦ Gemini 3.8 Flash • ${modeTag}</span> ${escapePortfolioHtml(cachedCertGem.narrative)}`;
+        narrativeEl.innerHTML = `<span class="ai-gemini-source-tag">✦ ${escapePortfolioHtml(cachedCertGem.sourceLabel || 'IA online')} • ${modeTag}</span> ${escapePortfolioHtml(cachedCertGem.narrative)}`;
       }
-      if (gemAssetBtnCert) gemAssetBtnCert.textContent = '✦ Gemini ✓';
+      if (gemAssetBtnCert) gemAssetBtnCert.textContent = '✦ IA ONLINE ✓';
     } else if (gemAssetBtnCert && !gemAssetBtnCert.disabled) {
-      gemAssetBtnCert.textContent = '✦ Gemini';
+      gemAssetBtnCert.textContent = '✦ IA ONLINE';
     }
 
     if (tradePlanLinesEl) {
@@ -7018,7 +7324,7 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
       narrativeEl.innerHTML =
         `<div>⏳ <strong>Titolo recente (< 1 mese di storico):</strong> i dati di borsa disponibili partono dal <strong>${maturity.listingDate}</strong> (<strong>${maturity.daysOnMarket} giorni</strong>, ${maturity.barsCount} sedute). Per assenza di dati superiori a un mese non vengono proposte valutazioni di acquisto o vendita.</div>` +
         `<div>📈 <strong>Andamento dalla quotazione:</strong> il titolo è passato da <strong>${formatCurrency(maturity.firstPrice, asset)}</strong> all'attuale <strong>${formatCurrency(maturity.currentPrice, asset)}</strong> (<strong>${fmtSignedPctYoung(maturity.sinceListingPct)}</strong>), muovendosi tra un minimo di <strong>${formatCurrency(maturity.periodLow, asset)}</strong> e un massimo di <strong>${formatCurrency(maturity.periodHigh, asset)}</strong> (ampiezza <strong>${maturity.rangeAmplitudePct.toFixed(1)}%</strong>, ribasso massimo dal picco <strong>-${maturity.maxDrawdownPct.toFixed(1)}%</strong>).</div>` +
-        `<div>ℹ️ <strong>Sintesi statica:</strong> comportamento iniziale <strong>${maturity.trendLabel}</strong>. Puoi cliccare su <strong>✦ Gemini</strong> per leggere un commento descrittivo dedicato all'andamento dal debutto in borsa.</div>`;
+        `<div>ℹ️ <strong>Sintesi statica:</strong> comportamento iniziale <strong>${maturity.trendLabel}</strong>.${isOnlineAiAvailable() ? " Puoi cliccare su <strong>✦ IA ONLINE</strong> per leggere un commento descrittivo dedicato all'andamento dal debutto in borsa." : ''}</div>`;
     } else {
       narrativeEl.innerHTML =
         `<div>⏳ <strong>Titolo recente (< 1 mese di storico):</strong> non sono ancora presenti dati storici sufficienti per questo asset. Non vengono formulate valutazioni operative di acquisto o vendita.</div>`;
@@ -7033,9 +7339,9 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
       if (cachedRecentGem.verdict) verdictBadgeEl.textContent = `✦ ${cachedRecentGem.verdict}`;
       if (riskBadgeEl && cachedRecentGem.riskProfile) riskBadgeEl.textContent = cachedRecentGem.riskProfile;
       if (cachedRecentGem.narrative) {
-        narrativeEl.innerHTML = `<span class="ai-gemini-source-tag">✦ Gemini 3.8 Flash • Andamento da Quotazione</span> ${escapePortfolioHtml(cachedRecentGem.narrative)}`;
+        narrativeEl.innerHTML = `<span class="ai-gemini-source-tag">✦ ${escapePortfolioHtml(cachedRecentGem.sourceLabel || 'IA online')} • Andamento da Quotazione</span> ${escapePortfolioHtml(cachedRecentGem.narrative)}`;
       }
-      if (gemBtnRecent) gemBtnRecent.textContent = '✦ Gemini ✓';
+      if (gemBtnRecent) gemBtnRecent.textContent = '✦ IA ONLINE ✓';
     } else {
       if (cachedRecentErr) {
         const note = document.createElement('div');
@@ -7043,7 +7349,7 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
         note.textContent = `Fallback locale: ${cachedRecentErr}`;
         narrativeEl.appendChild(note);
       }
-      if (gemBtnRecent && !gemBtnRecent.disabled) gemBtnRecent.textContent = '✦ Gemini';
+      if (gemBtnRecent && !gemBtnRecent.disabled) gemBtnRecent.textContent = '✦ IA ONLINE';
     }
 
     if (structuredNarrativeEl) {
@@ -7566,9 +7872,9 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
     if (riskBadgeEl && cachedGemAsset.riskProfile) riskBadgeEl.textContent = cachedGemAsset.riskProfile;
     if (cachedGemAsset.narrative) {
       const modeTag = pfCtx.inPortfolio ? 'Gestione Posizione' : 'Valutazione Acquisto';
-      narrativeEl.innerHTML = `<span class="ai-gemini-source-tag">✦ Gemini 3.8 Flash • ${modeTag}</span> ${escapePortfolioHtml(cachedGemAsset.narrative)}`;
+      narrativeEl.innerHTML = `<span class="ai-gemini-source-tag">✦ ${escapePortfolioHtml(cachedGemAsset.sourceLabel || 'IA online')} • ${modeTag}</span> ${escapePortfolioHtml(cachedGemAsset.narrative)}`;
     }
-    if (gemAssetBtn) gemAssetBtn.textContent = '✦ Gemini ✓';
+    if (gemAssetBtn) gemAssetBtn.textContent = '✦ IA ONLINE ✓';
   } else {
     if (cachedGemErr) {
       const note = document.createElement('div');
@@ -7577,7 +7883,7 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
       narrativeEl.appendChild(note);
     }
     if (gemAssetBtn && !gemAssetBtn.disabled) {
-      gemAssetBtn.textContent = '✦ Gemini';
+      gemAssetBtn.textContent = '✦ IA ONLINE';
     }
   }
 
@@ -9879,6 +10185,7 @@ async function searchAssetsByName(query, type) {
 
 // --- Modals Setup ---
 function setupModals() {
+  setupOnlineAiKeyUI();
   // Add Ticker Modal
   const modalAdd = document.getElementById('modalAddTicker');
   const symInput = document.getElementById('newTickerSymbol');
@@ -10951,6 +11258,8 @@ function handleAuthStateUpdate(user, meta) {
   const settingsAuthLabel = document.getElementById('settingsAuthLabel');
   const settingsAuthSub = document.getElementById('settingsAuthSub');
 
+  setOnlineAiUser(user ? user.uid : null);
+
   if (user) {
     if (authLoggedOutView) authLoggedOutView.style.display = 'none';
     if (authLoggedInView) authLoggedInView.style.display = 'block';
@@ -11090,6 +11399,8 @@ function setupKeyboardShortcuts() {
 
     if (e.key === 'Escape') {
       document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('open'));
+      // La finestra della chiave IA va chiusa dalla sua funzione: annulla la richiesta e la verifica in corso
+      closeAiKeyModal(null);
       if (isInputFocused) document.activeElement.blur();
       return;
     }
@@ -11349,7 +11660,7 @@ La scheda **Valutazione IA: Conviene Investire?** elabora in tempo reale i dati 
 - **Badge Verdetto e Livello di Rischio**: riassume l'orientamento (*es. Acquisto, Accumulo Graduale, Neutro, Cautela*) e la fascia di volatilità (*Basso, Moderato, Alto*).
 - **Riepilogo Operativo**: spiega in linguaggio chiaro **perché può convenire**, **a cosa fare attenzione** e **cosa fare** in conclusione.
 - **Livelli Operativi Suggeriti**: mostra i prezzi indicativi di **Ingresso**, **Stop Loss** e **Target** con il relativo rapporto Rischio/Rendimento. Lo **Stop Loss** tiene conto dell'escursione media giornaliera (ATR): se il supporto è troppo vicino al prezzo, lo stop viene allargato a 2 ATR (entro il 12%) per non uscire sul normale rumore di mercato. Il **Target** è limitato a 3 volte il rischio (R/R massimo \`1 : 3\`), così un massimo lontano non diventa un obiettivo irrealistico.
-- **🔬 Metriche Avanzate** (calcolate sul dispositivo dai prezzi giornalieri, anche senza Gemini; la sezione si apre e chiude cliccando sul titolo):
+- **🔬 Metriche Avanzate** (calcolate sul dispositivo dai prezzi giornalieri, anche senza IA online; la sezione si apre e chiude cliccando sul titolo):
   - **Trend lungo (media 200 sedute)**: distanza % del prezzo dalla media a 200 sedute e stato *golden cross* / *death cross* (media 50 sopra o sotto la 200).
   - **Forza del trend (ADX 14)**: sopra **\`25\`** il trend è forte; **+DI / −DI** indicano se la spinta è rialzista o ribassista.
   - **Momentum 12-1 mesi**: rendimento da 12 mesi fa a 1 mese fa, escludendo l'ultimo mese più rumoroso.
@@ -11359,6 +11670,13 @@ La scheda **Valutazione IA: Conviene Investire?** elabora in tempo reale i dati 
   - **Sortino e Calmar**: rendimento dell'ultimo anno rapportato ai ribassi subiti (valori sopra **\`1\`** sono buoni).
   - **Sedute positive** e **Pressione volumi**: quota di chiusure in rialzo e di volumi scambiati nelle sedute in rialzo (accumulo) o in ribasso (distribuzione).
   - Il **Grado di Fiducia** combina analisi tecnica (25%), andamento della curva (25%), fondamentali (20%), trend di lungo periodo (15%) e rischio (15%); se lo storico non basta per una metrica, il suo peso viene ridistribuito.
+- **✦ IA ONLINE (dopo l'accesso, con la tua chiave API)**: quando hai effettuato l'accesso al tuo account compare il pulsante **\`✦ IA ONLINE\`**, che aggiunge un commento sull'asset scritto da un modello di intelligenza artificiale esterno (comprare, mantenere o alleggerire, oppure solo l'andamento per i titoli quotati da meno di un mese). Si distingue dall'**IA LOCAL**, cioè le valutazioni calcolate sul dispositivo senza chiave.
+  - Puoi scegliere il provider: **Gemini** (Google), **Claude** (Anthropic) o **ChatGPT** (OpenAI). La prima volta che premi il pulsante l'app ti chiede la **tua chiave API** del provider scelto, con le istruzioni per ottenerla:
+    - **Gemini**: su **Google AI Studio** (\`aistudio.google.com/apikey\`) premi *Create API key*; c'è un livello gratuito;
+    - **Claude**: sulla **Claude Console** (\`platform.claude.com/settings/keys\`) premi *Create Key*; l'uso è a pagamento con credito aggiunto in *Billing* (l'account è diverso da quello di claude.ai);
+    - **ChatGPT**: sulla pagina **API keys di OpenAI** (\`platform.openai.com/api-keys\`) premi *Create new secret key*; l'uso è a pagamento con credito prepagato (l'abbonamento ChatGPT Plus non include l'API).
+  - La chiave viene verificata (senza costi) e salvata **solo su questo dispositivo**, legata al tuo account: non va nel cloud né nel backup, quindi su un altro dispositivo va inserita di nuovo. Puoi salvare una chiave per ogni provider.
+  - Costi e limiti sono quelli del tuo account presso il provider. Se il provider rifiuta la chiave, l'app la dimentica e te la richiede al tentativo successivo; puoi anche cambiare provider, cambiare o rimuovere la chiave dalle **Impostazioni**.
 - **Collegamenti Rapidi**: sotto il grafico trovi i pulsanti rapidi per aprire lo stesso titolo su piattaforme esterne di analisi o broker.
 
 ---
@@ -11409,7 +11727,7 @@ Crea più portafogli, monitora P&L e pesi percentuali, verifica sovrapposizioni 
    - **Budget previsto (€)** da allocare.
    - **Profilo di rischio** (*Conservativo, Bilanciato, Aggressivo*).
 3. Selezionando un portafoglio vedi nella parte inferiore l'elenco completo degli asset in esso contenuti; puoi anche **ordinare** le posizioni per rendimento (\`🏆 Migliori\`) o alfabeticamente (\`A-Z\`).
-4. **Proposta automatica per un portafoglio vuoto**: apri il portafoglio e premi **\`📐 Proponi composizione\`** nel riquadro sotto il grafico. L'app analizza il mercato e propone 3 asset con la divisione del budget, senza IA e senza costi:
+4. **Proposta automatica per un portafoglio vuoto**: apri il portafoglio e premi **\`📐 IA LOCAL\`** nel riquadro sotto il grafico. L'app analizza il mercato e propone 3 asset con la divisione del budget, calcolati sul dispositivo senza chiave API e senza costi:
    - **Universo analizzato** (non la tua Watchlist): una selezione di strumenti liquidi e acquistabili dall'Italia, cioè grandi azioni USA ed europee, ETF UCITS azionari e sull'oro, ETF obbligazionari UCITS (titoli di Stato, societari, monetario) e le crypto principali. I **certificati** non hanno una fonte di mercato pubblica: per loro si usano quelli della tua Watchlist;
    - per ogni strumento scarica l'ultimo anno di prezzi giornalieri e calcola volatilità, ribasso massimo, rendimento a 1 anno, indice di Sortino e posizione rispetto alla media a 200 sedute. I risultati restano validi 12 ore, poi vengono ricalcolati. Uno strumento non scaricato viene riprovato dopo 30 minuti; se le fonti rispondono lentamente, dopo 45 secondi la proposta usa gli strumenti già pronti;
    - pesa queste misure secondo il **Profilo di rischio**: *Conservativo* privilegia bassa volatilità e ribassi contenuti, *Bilanciato* il rapporto tra rendimento e rischio, *Aggressivo* rendimento e trend. Con orizzonte di 3 o 6 mesi penalizza gli asset molto volatili;
@@ -11425,13 +11743,14 @@ Crea più portafogli, monitora P&L e pesi percentuali, verifica sovrapposizioni 
 ### Valutazione IA Composizione & Simulatore "What-If"
 - **1. Sovrapposizioni**: analizza automaticamente se stai accumulando esposizione sugli stessi titoli o indici tra azioni singole, ETF e certificati.
 - **2. Bilanciamento per Comparto**: mostra le percentuali di esposizione per settore/asset class e segnala eventuali squilibri eccessivi.
+- **✦ IA ONLINE** (dopo l'accesso, con la tua chiave API del provider scelto, come per l'analisi dell'asset): approfondisce sovrapposizioni e bilanciamento, dà un consiglio operativo e propone fino a 3 asset da aggiungere, scelti tra il pool di mercato della proposta automatica. Con un portafoglio vuoto propone come iniziare in base a composizione, orizzonte, budget e rischio.
 - **Simulatore "What-If"**:
   1. Inserisci l'importo di **nuova liquidità (€)** da investire (o usa i pulsanti rapidi \`250€\`, \`500€\`, \`1.000€\`, \`2.500€\`).
   2. Seleziona dal menu a tendina un titolo candidato non ancora presente in portafoglio.
   3. Verifica in anteprima il **nuovo peso** del titolo principale e la **nuova distribuzione settoriale** prima di effettuare l'acquisto reale.
 
 ### Impostazioni, Backup, Cloud & Installazione App
-- **Impostazioni (icona ingranaggio)**: scegli la **Valuta Base** (\`EUR €\` / \`USD $\`), la **Frequenza di aggiornamento automatico** (\`5s\`, \`15s\`, \`60s\`) e usa **Esporta / Importa Dati** per creare o ripristinare un backup completo in locale.
+- **Impostazioni (icona ingranaggio)**: scegli la **Valuta Base** (\`EUR €\` / \`USD $\`), la **Frequenza di aggiornamento automatico** (\`5s\`, \`15s\`, \`60s\`) e usa **Esporta / Importa Dati** per creare o ripristinare un backup completo in locale. Dopo l'accesso trovi anche la sezione **IA ONLINE: provider e chiave API**: scegli il provider usato dal pulsante \`✦ IA ONLINE\` (Gemini, Claude o ChatGPT), leggi come ottenere la sua chiave e inseriscila, cambiala o rimuovila da questo dispositivo.
 - **Account (icona profilo)**: effettua l'accesso per sincronizzare automaticamente portafogli, watchlist, note e impostazioni tra Desktop e Mobile, oppure forza il salvataggio manuale con **Sincronizza Adesso**.
 - **Installa App**: usa il pulsante **Installa App** nella barra superiore (o l'opzione del browser) per installare MarketPulse Pro come applicazione autonoma su PC, Mac, Chromebook, iOS e Android.`;
 
