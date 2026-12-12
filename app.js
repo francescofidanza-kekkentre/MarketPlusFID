@@ -3492,6 +3492,16 @@ function bindGeminiPortfolioBoxEvents(portBox) {
   bindMarketPoolAddButtons(portBox);
 }
 
+// L'aggiornamento dei prezzi ridisegna il riquadro ogni secondo o due: ricostruirlo anche quando non è
+// cambiato nulla sostituiva i bottoni tra pressione e rilascio del mouse e il clic andava perso.
+// Restituisce true solo se l'HTML è stato davvero sostituito (e quindi gli eventi vanno ricollegati).
+function replacePortBoxHtml(portBox, html) {
+  if (portBox.__renderedHtml === html) return false;
+  portBox.innerHTML = html;
+  portBox.__renderedHtml = html;
+  return true;
+}
+
 function renderPortfolioAiAnalysisSection() {
   updateRightPanelForSelection();
   const sectionAi = document.getElementById('section-ai');
@@ -3532,7 +3542,7 @@ function renderPortfolioAiAnalysisSection() {
     const isGemLoading = Boolean(gemState.loading);
     const gemError = (gemState.key === emptyKey && gemState.error) ? gemState.error : null;
 
-    portBox.innerHTML = `
+    const emptyHtml = `
       <div class="port-ai-comp-box port-ai-comp-wide">
         <div class="port-ai-comp-header">
           <span class="port-ai-comp-title">
@@ -3585,7 +3595,7 @@ function renderPortfolioAiAnalysisSection() {
         ${renderLocalPortfolioPlanBlock(emptyKey)}
       </div>
     `;
-    bindGeminiPortfolioBoxEvents(portBox);
+    if (replacePortBoxHtml(portBox, emptyHtml)) bindGeminiPortfolioBoxEvents(portBox);
     return;
   }
 
@@ -3620,7 +3630,7 @@ function renderPortfolioAiAnalysisSection() {
       }
     : compAi.overallBadge;
 
-  portBox.innerHTML = `
+  const fullHtml = `
     <div class="port-ai-comp-box port-ai-comp-wide">
       <div class="port-ai-comp-header">
         <span class="port-ai-comp-title">
@@ -3695,6 +3705,7 @@ function renderPortfolioAiAnalysisSection() {
       ` : ''}
     </div>
   `;
+  if (!replacePortBoxHtml(portBox, fullHtml)) return;
 
   const gemPortBtn = document.getElementById('btnGeminiPortfolioEval');
   if (gemPortBtn) {
