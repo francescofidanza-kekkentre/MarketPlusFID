@@ -627,7 +627,7 @@ document.addEventListener('DOMContentLoaded', () => {
       scheduleLivePollInterval();
       setInterval(updateMarketHours, 60000);
 
-      // Migliori 10 del giorno: calcolati in background poco dopo l'avvio, una volta al giorno
+      // Migliori 10 del giorno: scaricati (o calcolati) in background poco dopo l'avvio, una volta al giorno
       setTimeout(() => refreshTopPicks(), TOP_PICKS_STARTUP_DELAY_MS);
 
       document.addEventListener('visibilitychange', () => {
@@ -1026,6 +1026,10 @@ function getCnbcSymbol(asset) {
     '.SW': '-CH',
     '.MC': '-ES',
     '.BR': '-BE',
+    '.HE': '-FI',
+    '.LS': '-PT',
+    '.VI': '-AT',
+    '.IR': '-IE',
     '.TO': '-CA',
     '.AX': '-AU',
     '.HK': '-HK',
@@ -1036,6 +1040,8 @@ function getCnbcSymbol(asset) {
       return raw.slice(0, -dotSuf.length) + cnbcSuf;
     }
   }
+  // Classi di azioni USA: Yahoo scrive BRK-B, CNBC BRK.B
+  if (/^[A-Z]{1,4}-[AB]$/.test(raw)) return raw.replace('-', '.');
   return raw;
 }
 
@@ -1054,6 +1060,10 @@ function getYahooSymbol(asset) {
     '-CH': '.SW',
     '-ES': '.MC',
     '-BE': '.BR',
+    '-FI': '.HE',
+    '-PT': '.LS',
+    '-AT': '.VI',
+    '-IE': '.IR',
     '-CA': '.TO',
     '-AU': '.AX',
     '-HK': '.HK',
@@ -1848,8 +1858,8 @@ function getItalianTaxProfile(asset, pos = null) {
     return { ...ITALIAN_TAX_REGIMES.crypto33, isOverride: false };
   }
 
-  const isCorporateOrEmBond = /\b(corp|corporate|high\s*yield|hy\b|subordinat|junk|convertible|coco|at1|t2|emerging|em\s*bond|embe|ihyg|eunw|aggregate|aggh|vagf|euna)\b/i.test(text);
-  const isSovereignText = /\b(btp|bot|cct|ctz|bund|oat|bobl|schatz|buxl|bonos|gilt|treasury|t-bill|t-note|t-bond|tips|govt|government|sovereign|titoli\s*di\s*stato|eurozone\s*gov|euro\s*gov|overnight\s*(rate|return))\b/i.test(text);
+  const isCorporateOrEmBond = /\b(corp|corporate|high\s*yield|hy\b|subordinat|junk|convertible|coco|at1|t2|emerging|em\s*(local\s*)?(govt\s*)?bond|embe|ihyg|eunw|aggregate|aggh|vagf|euna)\b/i.test(text);
+  const isSovereignText = /\b(btp|bot|cct|ctz|bund|oat|bobl|schatz|buxl|bonos|gilt|treasury|treasuries|t-bill|t-note|t-bond|tips|govt|government|sovereign|titoli\s*di\s*stato|eurozone\s*gov|euro?\s*gov|overnight\s*(rate|return))\b/i.test(text);
   const isKnownGovSymbol = WHITE_LIST_GOV_SYMBOLS.has(baseSym) || WHITE_LIST_GOV_SYMBOLS.has(marketBase) || WHITE_LIST_GOV_ISINS.has(isin);
 
   if ((asset.type === 'bond' || asset.type === 'etf') && !isCorporateOrEmBond && (isKnownGovSymbol || isSovereignText)) {
@@ -2274,7 +2284,7 @@ function getAssetCompartmentInfo(asset) {
 
   const text = `${asset.name || ''} ${certData.underlying || ''} ${asset.sector || ''}`.toLowerCase();
   // Prima dei settori generici: "Corp Bond ex-Financials" è un fondo obbligazionario, non una banca
-  if (asset.type === 'bond' || /btp|bund|treasury|obbligazion|govt bond|corp bond|corporate bond|government bond|aggregate bond|overnight rate|monetario/.test(text)) {
+  if (asset.type === 'bond' || /btp|bund|treasur(y|ies)|obbligazion|\b(i?bonds?|tips|embi|eur gov)\b|€ corp|liquid corp|high yield|corporates|eurogov|iboxx|overnight r(ate|eturn)|money market|monetario/.test(text)) {
     return { sector: 'Obbligazionario / Titoli di Stato', techWeight: 0, isBroadIndex: false };
   }
   if (/semicond|chip|tech|software|cloud|cyber|ai |nasdaq|nvidia|apple|microsoft|alphabet|meta|asml/.test(text)) {
@@ -3315,6 +3325,7 @@ const LOCAL_PLAN_POOL_MAX_WAIT_MS = 45000;
 const GEMINI_POOL_MAX_WAIT_MS = 15000;
 
 // Simboli in formato Yahoo; getCnbcSymbol li converte per CNBC (.MI -> -IT, .PA -> -FR, ...)
+// @ranking-shared-start (usato anche da tools/rankings.mjs)
 const MARKET_UNIVERSE = {
   stock: [
     { symbol: 'AAPL', name: 'Apple Inc.', currency: 'USD', exchange: 'NASDAQ' },
@@ -3419,6 +3430,7 @@ const MARKET_UNIVERSE = {
     { symbol: 'ATOM', name: 'Cosmos (USDT)' }
   ]
 };
+// @ranking-shared-end
 
 const LOCAL_PLAN_TYPE_BY_COMPOSITION = {
   azionario: ['stock'],
@@ -3436,9 +3448,11 @@ const LOCAL_PLAN_SPLITS = {
 const LOCAL_PLAN_TYPE_LABELS = { stock: 'Azione', etf: 'ETF', bond: 'ETF obbligazionario', certificate: 'Certificato', crypto: 'Crypto' };
 const LOCAL_PLAN_CATEGORY_LABELS = { stock: 'Azioni', etf: 'ETF', bond: 'Obbligazioni (ETF)', certificate: 'Certificati (watchlist)', crypto: 'Crypto' };
 
+// @ranking-shared-start (usato anche da tools/rankings.mjs)
 function clampScore(v) {
   return Math.max(0, Math.min(100, v));
 }
+// @ranking-shared-end
 
 function formatPlanPct(v, signed = false) {
   const digits = Math.abs(v) < 10 ? 1 : 0;
@@ -3538,12 +3552,14 @@ async function fetchMarketUniverseBars(asset) {
   return parsed.length > 0 ? parsed : null;
 }
 
+// @ranking-shared-start (usato anche da tools/rankings.mjs)
 function pickPlanMetrics(m) {
   const keys = ['annVolPct', 'maxDrawdownPct', 'sortino', 'ret1YPct', 'momentum12_1Pct', 'priceVsSma200Pct'];
   const out = {};
   keys.forEach(k => { out[k] = Number.isFinite(m[k]) ? Number(m[k].toFixed(3)) : null; });
   return out;
 }
+// @ranking-shared-end
 
 // Scarica e misura l'universo delle categorie richieste. La cache vale per singolo strumento
 // (12 ore se scaricato, 30 minuti se fallito), così un disservizio parziale non blocca la categoria.
@@ -3620,6 +3636,7 @@ async function ensureMarketPoolMetrics(categories, onProgress, opts = {}) {
   return cache;
 }
 
+// @ranking-shared-start (usato anche da tools/rankings.mjs)
 function scorePlanMetrics(m, type, risk, horizon) {
   const ret = m ? (m.ret1YPct != null ? m.ret1YPct : m.momentum12_1Pct) : null;
   if (!m || (m.annVolPct == null && ret == null)) return { score: null, ret: null };
@@ -3643,6 +3660,7 @@ function scorePlanMetrics(m, type, risk, horizon) {
   }
   return { score, ret };
 }
+// @ranking-shared-end
 
 // Solo dati scaricati da meno di 12 ore entrano nel pool (prezzi e metriche vecchie non vanno proposte)
 function isMarketPoolItemFresh(it, categoryTs) {
@@ -3910,17 +3928,23 @@ function addMarketPoolAssetToWatchlist(poolAsset, opts = {}) {
 
 // ---------------------------------------------------------------------------
 // Migliori 10 del giorno nelle schede Azioni, ETF, Obbligazioni e Crypto.
-// Classifica l'universo di mercato con lo stesso punteggio del profilo Bilanciato
-// della proposta (rendimento corretto per il rischio, momentum, trend, volatilità,
-// ribasso massimo) e la tiene ferma per tutta la giornata: si ricalcola al primo
-// avvio di un nuovo giorno. Resta sul dispositivo: non entra in Firestore né nel backup.
+// La classifica arriva già pronta da un file calcolato ogni notte su GitHub Actions
+// (tools/rankings.mjs, oltre mille strumenti). Se il file manca o è vecchio si calcola
+// qui, sui soli strumenti di MARKET_UNIVERSE. Il punteggio è sempre quello del profilo
+// Bilanciato della proposta (rendimento corretto per il rischio, trend, volatilità,
+// ribasso massimo). Resta sul dispositivo: non entra in Firestore né nel backup.
 // ---------------------------------------------------------------------------
-const TOP_PICKS_STORAGE_KEY = 'mp_top_picks_v1';
+const TOP_PICKS_STORAGE_KEY = 'mp_top_picks_v2';
 const TOP_PICKS_COLLAPSED_KEY = 'mp_top_picks_collapsed';
 const TOP_PICKS_SIZE = 10;
 const TOP_PICKS_TYPES = ['stock', 'etf', 'bond', 'crypto'];
 const TOP_PICKS_MAX_WAIT_MS = 60000;
-const TOP_PICKS_STARTUP_DELAY_MS = 4000;
+const TOP_PICKS_STARTUP_DELAY_MS = 500;
+const TOP_PICKS_LOCAL_SCAN_DELAY_MS = 5000; // dall'apertura della pagina
+// Branch dati "classifiche": un solo file, riscritto ogni notte da .github/workflows/classifiche.yml
+const TOP_PICKS_REMOTE_URL = 'https://raw.githubusercontent.com/francescofidanza-kekkentre/MarketPlusFID/classifiche/classifiche.json';
+const TOP_PICKS_REMOTE_MAX_AGE_MS = 40 * 60 * 60 * 1000; // una notte saltata: oltre, si calcola sul dispositivo
+const TOP_PICKS_REMOTE_CURRENCIES = ['EUR', 'USD', 'CHF'];
 const TOP_PICKS_LABELS = { stock: 'azioni', etf: 'ETF', bond: 'ETF obbligazionari', crypto: 'crypto' };
 const TopPicksState = { data: null, loading: false, progress: null, failedTypes: new Set(), cooldownDay: null, cooldownUntil: 0, retryTimer: null, collapsed: null };
 
@@ -3999,7 +4023,7 @@ function isTopPicksItemFresh(it, entry) {
 function buildTopPicksList(type, cache) {
   const entry = cache[type] || {};
   const items = entry.items || {};
-  return (MARKET_UNIVERSE[type] || [])
+  const scored = (MARKET_UNIVERSE[type] || [])
     .filter(item => isTopPicksItemFresh(items[item.symbol], entry))
     .map(item => {
       const m = items[item.symbol];
@@ -4014,9 +4038,52 @@ function buildTopPicksList(type, cache) {
       };
     })
     .filter(e => e.score != null)
-    .sort((a, b) => (b.score - a.score) || ((b.ret ?? -Infinity) - (a.ret ?? -Infinity)))
-    .slice(0, TOP_PICKS_SIZE)
-    .map(e => ({ ...e, score: Math.round(e.score) })); // arrotondato solo per la visualizzazione
+    .sort((a, b) => (b.score - a.score) || ((b.ret ?? -Infinity) - (a.ret ?? -Infinity)));
+  return {
+    analyzed: scored.length,
+    items: scored.slice(0, TOP_PICKS_SIZE).map(e => ({ ...e, score: Math.round(e.score) })) // arrotondato solo per la visualizzazione
+  };
+}
+
+// Controlla il file notturno e lo converte in liste. Una categoria incompleta o con valori non
+// validi viene scartata (si calcola sul dispositivo): il contenuto arriva da fuori dell'app.
+function parseRemoteTopPicks(raw, now = Date.now()) {
+  const generated = Date.parse(raw?.generatedAt);
+  if (raw?.version !== 1 || !Number.isFinite(generated)) return {};
+  if (now - generated > TOP_PICKS_REMOTE_MAX_AGE_MS || generated - now > 60 * 60 * 1000) return {};
+  // Nome e borsa finiscono nella watchlist e nelle sue righe HTML: niente caratteri di markup
+  const text = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max && !/[<>"`]/.test(v);
+  const numOrNull = v => (Number.isFinite(v) ? v : null);
+  const out = {};
+  TOP_PICKS_TYPES.forEach(type => {
+    const list = raw.lists?.[type];
+    if (!list || !Array.isArray(list.items) || list.items.length !== TOP_PICKS_SIZE || !Number.isInteger(list.analyzed)) return;
+    const valid = list.items.every(p => p && text(p.symbol, 20) && /^[A-Z0-9][A-Z0-9.-]*$/.test(p.symbol)
+      && text(p.name, 120) && text(p.exchange, 60) && TOP_PICKS_REMOTE_CURRENCIES.includes(p.currency)
+      && Number.isInteger(p.score) && p.score >= 0 && p.score <= 100);
+    if (!valid || new Set(list.items.map(p => p.symbol)).size !== TOP_PICKS_SIZE) return;
+    out[type] = {
+      day: getTopPicksDayKey(new Date(generated)),
+      ts: generated,
+      complete: true,
+      source: 'remote',
+      analyzed: list.analyzed,
+      items: list.items.map(p => ({
+        symbol: p.symbol, name: p.name, type, exchange: p.exchange, currency: p.currency, score: p.score,
+        ret: numOrNull(p.ret), annVolPct: numOrNull(p.annVolPct), priceVsSma200Pct: numOrNull(p.priceVsSma200Pct), lastClose: null
+      }))
+    };
+  });
+  return out;
+}
+
+async function fetchRemoteTopPicks() {
+  try {
+    const res = await fetch(TOP_PICKS_REMOTE_URL, { cache: 'no-cache', signal: AbortSignal.timeout(8000) });
+    return res.ok ? parseRemoteTopPicks(await res.json()) : {};
+  } catch (e) {
+    return {};
+  }
 }
 
 // Un solo ricalcolo programmato alla volta (nuovo tentativo o mezzanotte)
@@ -4038,13 +4105,15 @@ function rerenderTopPicksIfVisible() {
   if (TOP_PICKS_TYPES.includes(AppState.activeFilter) && !search) renderAssetList();
 }
 
-// Ricalcola le liste che non sono ancora complete per oggi. Senza force non riprova
-// prima di 30 minuti da un tentativo fallito o parziale dello stesso giorno.
+// Aggiorna le liste che non sono ancora definitive per oggi: lo sono quelle di oggi arrivate dal
+// file notturno. Una calcolata sul dispositivo resta visibile, ma ogni 30 minuti si ricontrolla
+// se il file c'è. Senza force non riprova prima di 30 minuti dall'ultimo tentativo.
 async function refreshTopPicks(force = false) {
   if (TopPicksState.loading) return;
   const day = getTopPicksDayKey();
   const lists = getTopPicksData().lists;
-  const types = TOP_PICKS_TYPES.filter(t => force || !isTopPicksListComplete(lists[t], t, day));
+  const isComplete = t => isTopPicksListComplete(getTopPicksData().lists[t], t, day);
+  let types = TOP_PICKS_TYPES.filter(t => force || !isComplete(t) || lists[t].source !== 'remote');
   if (types.length === 0) {
     if (!TopPicksState.retryTimer) scheduleTopPicksRefresh(msUntilNextTopPicksDay());
     return;
@@ -4056,6 +4125,29 @@ async function refreshTopPicks(force = false) {
   rerenderTopPicksIfVisible();
   let incomplete = false;
   try {
+    // Prima la classifica notturna già pronta: si mostra subito. Tra mezzanotte e il calcolo della
+    // notte è ancora quella di ieri: vale lo stesso, con la sua data, e si ricontrolla ogni 30 minuti.
+    const remote = await fetchRemoteTopPicks();
+    if (getTopPicksDayKey() !== day) return;
+    // Un file di ieri non sostituisce una lista completa calcolata oggi sul dispositivo
+    const remoteTypes = types.filter(t => remote[t] && (remote[t].day === day || !isComplete(t)));
+    if (remoteTypes.length > 0) {
+      const data = { lists: { ...getTopPicksData().lists } };
+      remoteTypes.forEach(type => {
+        data.lists[type] = remote[type];
+        TopPicksState.failedTypes.delete(type);
+        if (!isTopPicksListComplete(remote[type], type, day)) incomplete = true;
+      });
+      saveTopPicksData(data);
+    }
+    types = types.filter(t => !remoteTypes.includes(t));
+    if (types.length > 0) incomplete = true; // senza il file di oggi: si ricontrolla tra 30 minuti
+    types = types.filter(t => force || !isComplete(t));
+    if (types.length === 0) return;
+    rerenderTopPicksIfVisible();
+    // Riserva: calcolo sul dispositivo per le categorie che mancano, dopo i download dell'avvio.
+    const wait = TOP_PICKS_LOCAL_SCAN_DELAY_MS - performance.now();
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
     // L'avanzamento aggiorna solo il testo di stato: ridisegnare la lista a ogni strumento
     // farebbe perdere focus e clic sulle righe
     const cache = await ensureMarketPoolMetrics(types, (done, total) => {
@@ -4084,10 +4176,12 @@ async function refreshTopPicks(force = false) {
         TopPicksState.failedTypes.delete(type);
         return;
       }
-      const items = buildTopPicksList(type, cache);
+      const { items, analyzed } = buildTopPicksList(type, cache);
       // Una lista vuota non si salva: resta quella di ieri (se c'è) e la categoria risulta non aggiornata
       if (items.length > 0) {
-        data.lists[type] = { day, ts: Date.now(), complete: isTopPicksScanFinished(type, cache), items };
+        data.lists[type] = {
+          day, ts: Date.now(), complete: isTopPicksScanFinished(type, cache), source: 'local', analyzed, items
+        };
         TopPicksState.failedTypes.delete(type);
       } else {
         TopPicksState.failedTypes.add(type);
@@ -4151,7 +4245,7 @@ function buildTopPicksSection(type) {
   });
   const sig = [
     type, collapsed, st.loading, failed,
-    list ? list.day : '',
+    list ? `${list.day}:${list.ts}` : '',
     items.map((p, i) => `${p.symbol}:${states[i]}`).join(',')
   ].join('|');
 
@@ -4200,8 +4294,11 @@ function buildTopPicksSection(type) {
   } else if (isToday && !isTopPicksListComplete(list, type, today)) {
     status = `Classifica parziale (${items.length} titoli): la completo tra 30 minuti.`;
   } else if (items.length === 0) {
-    status = 'La classifica si calcola una volta al giorno, all\'apertura dell\'app.';
+    status = 'La classifica si aggiorna una volta al giorno.';
   }
+  const scope = list && list.analyzed
+    ? `I migliori tra ${list.analyzed} strumenti analizzati ${list.source === 'remote' ? 'nella notte' : 'su questo dispositivo'}. `
+    : '';
 
   const html = `
     <div class="top-picks ${collapsed ? 'collapsed' : ''}" id="topPicksSection">
@@ -4213,7 +4310,7 @@ function buildTopPicksSection(type) {
       <div class="top-picks-body">
         ${rows}
         ${status ? `<div class="top-picks-status" id="topPicksStatus">${escapePortfolioHtml(status)}</div>` : ''}
-        <div class="top-picks-note">Punteggio su rendimento corretto per il rischio, trend, volatilità e ribasso massimo (dati giornalieri, aggiornati una volta al giorno). Non è un consiglio d'investimento.</div>
+        <div class="top-picks-note">${scope}Punteggio su rendimento corretto per il rischio, trend, volatilità e ribasso massimo (dati giornalieri, aggiornati una volta al giorno). Non è un consiglio d'investimento.</div>
       </div>
     </div>
     <div class="watchlist-own-label">La tua watchlist</div>
@@ -12412,12 +12509,13 @@ La **Watchlist** è l'elenco principale degli strumenti monitorati (colonna di s
 
 ### I Migliori 10 del Giorno
 Aprendo le schede **Azioni**, **ETF**, **Obbligazioni** o **Crypto**, in cima alla lista trovi il riquadro **🏆 Migliori 10**: i dieci strumenti della categoria più interessanti da acquistare in questo momento, sopra ai titoli della tua watchlist.
-- **Da dove vengono**: l'app analizza un elenco di strumenti liquidi e acquistabili da un risparmiatore italiano (azioni USA ed europee, ETF UCITS, ETF obbligazionari UCITS, crypto principali) e li ordina con un **punteggio d'acquisto da 0 a 100**. Il punteggio premia il rendimento corretto per il rischio (Sortino), il rendimento a 1 anno e il trend sopra la media a 200 sedute, e penalizza volatilità e ribasso massimo. È lo stesso punteggio del profilo *Bilanciato* della proposta di portafoglio.
+- **Da dove vengono**: ogni notte un calcolo automatico analizza **oltre mille strumenti** liquidi e acquistabili da un risparmiatore italiano (le azioni dell'S&P 500, le principali azioni dell'area euro e della Svizzera, gli ETF e gli ETF obbligazionari UCITS più scambiati su Xetra, le crypto principali) e li ordina con un **punteggio d'acquisto da 0 a 100**. Il punteggio premia il rendimento corretto per il rischio (Sortino), il rendimento a 1 anno e il trend sopra la media a 200 sedute, e penalizza volatilità e ribasso massimo. È lo stesso punteggio del profilo *Bilanciato* della proposta di portafoglio. Sono esclusi i titoli con meno di un anno di storico e, tra gli ETF, i prodotti a leva; se più ETF seguono in pratica lo stesso indice compare solo il migliore. In fondo al riquadro leggi quanti strumenti sono stati analizzati.
 - **Cosa vedi in ogni riga**: posizione in classifica, simbolo e nome, **rendimento a 1 anno**, volatilità annua, direzione del trend (\`trend ↑\` o \`trend ↓\`) e punteggio.
-- **Aggiornamento una volta al giorno**: la classifica si calcola in background al primo avvio della giornata, con dati scaricati quel giorno, e resta la stessa fino al giorno dopo (se l'app resta aperta, si aggiorna da sola dopo la mezzanotte). In alto a destra del riquadro trovi la data. Se i dati di mercato non sono raggiungibili, l'app mostra l'ultima classifica disponibile e riprova dopo 30 minuti.
+- **Aggiornamento una volta al giorno**: la classifica si calcola nella notte, a mercati chiusi, e l'app la scarica già pronta: è la stessa su tutti i dispositivi e resta ferma fino alla notte dopo. In alto a destra del riquadro trovi la data; finché il nuovo calcolo non è pronto vedi quella del giorno prima, e l'app ricontrolla ogni 30 minuti.
+- **Se la classifica della notte non è disponibile** (o è troppo vecchia), l'app la calcola da sola su un elenco più piccolo, di circa 90 strumenti: serve qualche decina di secondi, e la nota in fondo al riquadro dice *su questo dispositivo*.
 - **Aprire un titolo**: tocca una riga per aggiungerlo alla watchlist e aprirne subito grafico e analisi. Il segno \`✓\` indica che è già nella tua watchlist, il \`+\` che verrà aggiunto; il \`!\` segnala che nella watchlist c'è già un altro strumento con lo stesso simbolo (per esempio un'azione con il ticker di una crypto), e la riga non si può aprire. Gli ETF obbligazionari aggiunti compaiono nella scheda **ETF**.
 - **Ridurre il riquadro**: tocca l'intestazione **🏆 Migliori 10** per chiuderlo o riaprirlo; la scelta viene ricordata. Durante una ricerca il riquadro è nascosto.
-- La classifica resta solo su questo dispositivo (non viene sincronizzata nel Cloud) e non è un consiglio d'investimento.
+- La classifica non viene sincronizzata nel Cloud, non dipende dai tuoi dati o dal tuo portafoglio, e non è un consiglio d'investimento.
 
 ### Ricerca Rapida e Aggiunta di Nuovi Titoli (\`+ Aggiungi\`)
 - **Ricerca immediata**: usa la casella in alto (oppure premi **\`/\`** da tastiera) e digita parte del **nome** (es. *Ferrari*, *Apple*, *Nvidia*), il **Ticker** (es. *NVDA*, *VWCE.DE*) oppure il codice **ISIN** per filtrare o trovare subito un titolo.

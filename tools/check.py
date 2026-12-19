@@ -14,6 +14,8 @@ Controlla:
      e ISTRUZIONI.md mantiene le sezioni numerate `## N.`.
   4. Firestore: ogni campo scritto da saveUserDataToCloud e ogni chiave di
      AppState.settings è ammesso dalle whitelist `hasOnly` di firestore.rules.
+  5. Classifiche notturne: tools/rankings.mjs trova in app.js il codice del punteggio
+     e l'elenco degli strumenti è valido (senza rete).
 """
 
 import json
@@ -57,7 +59,7 @@ def git_head(path):
 # --------------------------------------------------------------------------
 def check_syntax():
     print("1. Sintassi")
-    for js in ['app.js', 'firebase-sync.js', 'firebase-config.js', 'sw.js']:
+    for js in ['app.js', 'firebase-sync.js', 'firebase-config.js', 'sw.js', 'tools/rankings.mjs']:
         try:
             r = subprocess.run(['node', '--check', js], capture_output=True, text=True)
         except FileNotFoundError:
@@ -75,7 +77,7 @@ def check_syntax():
         except SyntaxError as e:
             fail(f"{py}: riga {e.lineno}: {e.msg}")
 
-    for js_file in ['firebase.json', 'manifest.webmanifest']:
+    for js_file in ['firebase.json', 'manifest.webmanifest', 'tools/market_universe.json']:
         try:
             json.loads(read(js_file))
             ok(js_file)
@@ -256,11 +258,29 @@ def check_firestore():
             ok(f"AppState.settings ({', '.join(sorted(keys))}) ammesso da isValidSettingsMap")
 
 
+# --------------------------------------------------------------------------
+# 5. Classifiche notturne
+# --------------------------------------------------------------------------
+def check_rankings():
+    print("5. Classifiche notturne (tools/rankings.mjs)")
+    try:
+        r = subprocess.run(['node', 'tools/rankings.mjs', '--check'], capture_output=True, text=True)
+    except FileNotFoundError:
+        fail("node non trovato nel PATH")
+        return
+    if r.returncode == 0:
+        ok(f"strumenti: {r.stdout.strip()}")
+    else:
+        lines = r.stderr.strip().splitlines()
+        fail(next((l for l in lines if 'Error' in l), lines[0] if lines else 'errore'))
+
+
 if __name__ == '__main__':
     check_syntax()
     check_cache_busting()
     check_help_guide()
     check_firestore()
+    check_rankings()
     print()
     if errors:
         print(f"✗ {len(errors)} problema/i trovato/i")

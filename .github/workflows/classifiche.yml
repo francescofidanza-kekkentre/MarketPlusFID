@@ -1,0 +1,64 @@
+# Calcola ogni notte le classifiche "Migliori 10" e le pubblica nel branch dati "classifiche".
+# Non tocca main e non pubblica nessun sito: GitHub Pages e Firebase leggono entrambi lo stesso file da
+# https://raw.githubusercontent.com/francescofidanza-kekkentre/MarketPlusFID/classifiche/classifiche.json
+# Il branch contiene un solo commit con un solo file, riscritto ogni volta: il repository non cresce.
+# Se il calcolo fallisce resta il file precedente; dopo 40 ore l'app torna a calcolare sul dispositivo.
+
+name: Classifiche giornaliere
+
+on:
+  schedule:
+    - cron: '17 23 * * *' # 00:17 in Italia d'inverno, 01:17 d'estate: Wall Street è già chiusa
+  workflow_dispatch:
+
+concurrency:
+  group: classifiche
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  calcola:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Calcola le classifiche
+        run: node tools/rankings.mjs "$RUNNER_TEMP/classifiche.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: classifiche
+          path: ${{ runner.temp }}/classifiche.json
+          retention-days: 7
+
+  # Il permesso di scrittura sta solo qui, dove non gira codice del progetto
+  pubblica:
+    needs: calcola
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: classifiche
+      - name: Pubblica nel branch classifiche
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          jq -e '.version == 1 and (.lists | length > 0)' classifiche.json > /dev/null
+          git init -q -b classifiche
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add classifiche.json
+          git commit -q -m "Classifiche $(date -u +%F)"
+          git -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+            push -q --force "https://github.com/${GITHUB_REPOSITORY}.git" classifiche:classifiche
