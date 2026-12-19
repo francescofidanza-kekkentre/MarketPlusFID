@@ -6372,6 +6372,9 @@ async function fetchMasterSeriesFromSource(asset, seriesType, isIncremental = fa
 }
 
 function renderChartFromBars(rawBars, timeframe = AppState.activeTimeframe) {
+  // Ricordata per ridisegnare la stessa serie quando si ridimensiona una colonna
+  AppState.chartNoData = null;
+  AppState.chartShown = { symbol: AppState.selectedAsset?.symbol, timeframe, bars: rawBars };
   const isCrypto = Boolean(AppState.selectedAsset && AppState.selectedAsset.type === 'crypto');
   const visibleBars = buildTimeframeSeries(rawBars, timeframe, isCrypto);
   AppState.renderedBars = visibleBars;
@@ -6547,6 +6550,15 @@ async function loadAndRenderPortfolioChart(timeframe, options = {}) {
 }
 
 async function loadAndRenderChart(asset, timeframe, options = {}) {
+  // Solo ridisegno (per esempio mentre si trascina il bordo di una colonna): mai un download né un
+  // ricalcolo del portafoglio. Si ripete quello che è a schermo, serie o messaggio "nessun dato".
+  if (options.noFetch) {
+    const shown = AppState.chartShown;
+    const noData = AppState.chartNoData;
+    if (shown && shown.symbol === asset?.symbol && shown.timeframe === timeframe) renderChartFromBars(shown.bars, timeframe);
+    else if (noData && noData.symbol === asset?.symbol && noData.timeframe === timeframe) showChartNoData(...noData.args);
+    return;
+  }
   if (asset && asset.isPortfolio) {
     return loadAndRenderPortfolioChart(timeframe, options);
   }
@@ -6653,6 +6665,9 @@ function showChartNoData(asset, customMsg1 = null, customMsg2 = null) {
   const canvas = document.getElementById('mainChartCanvas');
   const wrapper = document.getElementById('chartWrapper');
   if (!canvas || !wrapper) return;
+  // Ricordato per ridisegnarlo alla nuova larghezza quando si ridimensiona una colonna
+  AppState.chartNoData = { symbol: asset?.symbol, timeframe: AppState.activeTimeframe, args: [asset, customMsg1, customMsg2] };
+  AppState.chartShown = null;
   const width = wrapper.clientWidth || 600;
   const height = wrapper.clientHeight || 320;
   const ctx = prepareHiDpiCanvas(canvas, width, height);
@@ -9110,6 +9125,7 @@ function setupEventListeners() {
 
     chipsBar.addEventListener('scroll', scheduleScrollButtonsUpdate, { passive: true });
     window.addEventListener('resize', scheduleScrollButtonsUpdate);
+    window.addEventListener('mp-columns-resized', scheduleScrollButtonsUpdate);
     requestAnimationFrame(updateChipsScrollButtons);
   }
 
@@ -9350,13 +9366,222 @@ function setupEventListeners() {
     redrawCurrentChart();
   }, 100));
 
+  // Colonne ridimensionabili trascinando i bordi (desktop)
+  setupColumnResizers();
+
   // Mobile Bottom Navigation
   setupMobileBottomNav();
+}
+
+// --- Colonne ridimensionabili (desktop) ---
+// Le larghezze di Watchlist (sinistra) e Strumenti (destra) restano solo su questo dispositivo:
+// schermi diversi vogliono larghezze diverse. La colonna centrale prende lo spazio che resta.
+const COLUMN_WIDTHS_KEY = 'mp_column_widths';
+const COLUMN_LIMITS = { left: [220, 600], right: [260, 640] };
+const COLUMN_CENTER_MIN = 420;
+const COLUMN_KEY_STEP = 16;
+
+function loadColumnWidths() {
+  try {
+    const w = JSON.parse(localStorage.getItem(COLUMN_WIDTHS_KEY) || 'null');
+    return w && typeof w === 'object' ? w : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+// Larghezze predefinite del CSS (.app-main e la sua media query 901-1200 px)
+function getDefaultColumnWidths() {
+  return window.matchMedia('(max-width: 1200px)').matches ? { left: 280, right: 300 } : { left: 320, right: 340 };
+}
+
+// Spazio minimo del grafico: 420 px, ma mai più di quanto lasciano le larghezze predefinite. Così su
+// finestre strette le colonne predefinite restano raggiungibili e trascinamento e ricarica coincidono.
+function getColumnCenterMin(total) {
+  const d = getDefaultColumnWidths();
+  return Math.max(0, Math.min(COLUMN_CENTER_MIN, total - d.left - d.right));
+}
+
+// Limiti della colonna e spazio minimo per quella centrale (con l'altra colonna alla sua larghezza)
+function clampColumnWidth(side, width, otherWidth, total) {
+  const [min, max] = COLUMN_LIMITS[side];
+  const room = total - otherWidth - getColumnCenterMin(total);
+  return Math.round(Math.max(min, Math.min(max, room, width)));
+}
+
+function getCurrentColumnWidths() {
+  const left = document.getElementById('section-watchlist');
+  const right = document.getElementById('section-tools');
+  return {
+    left: left ? left.getBoundingClientRect().width : 320,
+    right: right ? right.getBoundingClientRect().width : 340
+  };
+}
+
+// Applica le larghezze salvate entro i limiti della finestra attuale (senza cambiare quelle salvate)
+function applyStoredColumnWidths() {
+  const main = document.querySelector('.app-main');
+  if (!main) return;
+  const saved = loadColumnWidths();
+  const total = main.getBoundingClientRect().width || window.innerWidth;
+  // Prima si tolgono le larghezze non salvate, poi si applicano le altre una dopo l'altra: la seconda
+  // colonna si misura sulla larghezza già applicata alla prima, così lo spazio non va sprecato
+  ['left', 'right'].forEach(side => {
+    if (!Number.isFinite(saved[side])) main.style.removeProperty(`--col-${side}`);
+  });
+  ['left', 'right'].forEach(side => {
+    if (!Number.isFinite(saved[side])) return;
+    const other = side === 'left' ? 'right' : 'left';
+    const otherWidth = side === 'left' && Number.isFinite(saved.right)
+      ? Math.min(saved.right, COLUMN_LIMITS.right[1])
+      : getCurrentColumnWidths()[other];
+    main.style.setProperty(`--col-${side}`, `${clampColumnWidth(side, saved[side], otherWidth, total)}px`);
+  });
+  updateColumnResizerAria();
+}
+
+function updateColumnResizerAria() {
+  const widths = getCurrentColumnWidths();
+  const total = document.querySelector('.app-main')?.getBoundingClientRect().width || window.innerWidth;
+  document.querySelectorAll('.col-resizer').forEach(h => {
+    const side = h.getAttribute('data-side');
+    const other = side === 'left' ? 'right' : 'left';
+    const now = Math.round(widths[side]);
+    // Massimo effettivo: quello raggiungibile lasciando al grafico il suo spazio minimo
+    const max = Math.max(now, clampColumnWidth(side, Infinity, widths[other], total));
+    h.setAttribute('aria-valuenow', String(now));
+    h.setAttribute('aria-valuemin', String(Math.min(now, COLUMN_LIMITS[side][0])));
+    h.setAttribute('aria-valuemax', String(max));
+  });
+}
+
+function setColumnWidth(side, width, persist) {
+  const main = document.querySelector('.app-main');
+  if (!main) return;
+  const widths = getCurrentColumnWidths();
+  const other = side === 'left' ? 'right' : 'left';
+  const total = main.getBoundingClientRect().width;
+  const w = clampColumnWidth(side, width, widths[other], total);
+  main.style.setProperty(`--col-${side}`, `${w}px`);
+  if (persist) {
+    const saved = loadColumnWidths();
+    saved[side] = w;
+    // L'altra colonna, se personalizzata, si salva com'è a schermo: una larghezza salvata più grande
+    // e ridotta dalla finestra tornerebbe fuori alla ricarica e cambierebbe il layout appena scelto
+    if (Number.isFinite(saved[other])) saved[other] = Math.round(widths[other]);
+    try {
+      localStorage.setItem(COLUMN_WIDTHS_KEY, JSON.stringify(saved));
+    } catch (e) {}
+    updateColumnResizerAria();
+  }
+}
+
+function resetColumnWidth(side) {
+  const main = document.querySelector('.app-main');
+  if (main) main.style.removeProperty(`--col-${side}`);
+  const saved = loadColumnWidths();
+  delete saved[side];
+  try {
+    localStorage.setItem(COLUMN_WIDTHS_KEY, JSON.stringify(saved));
+  } catch (e) {}
+  // La larghezza predefinita può togliere spazio al grafico: si ricontrollano i limiti dell'altra colonna
+  applyStoredColumnWidths();
+}
+
+// Grafico e barra dei filtri si adattano alla nuova larghezza. Non si simula un 'resize' della finestra:
+// riapplicherebbe le larghezze salvate e potrebbe spostare l'altra colonna.
+const COLUMNS_RESIZED_EVENT = 'mp-columns-resized';
+function notifyColumnLayoutChanged() {
+  redrawCurrentChartFromCache();
+  window.dispatchEvent(new Event(COLUMNS_RESIZED_EVENT));
+}
+
+function setupColumnResizers() {
+  applyStoredColumnWidths();
+  // Subito (è solo CSS): il ridisegno del grafico, ritardato di 100 ms, misura già la griglia finale
+  window.addEventListener('resize', applyStoredColumnWidths);
+
+  document.querySelectorAll('.col-resizer').forEach(handle => {
+    const side = handle.getAttribute('data-side');
+    let drag = null;
+    let frame = 0;
+    let lastRedraw = 0;
+
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      drag = { startX: e.clientX, startWidth: getCurrentColumnWidths()[side], x: e.clientX, applied: false };
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add('active');
+      document.body.classList.add('col-resizing');
+    });
+
+    handle.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      drag.x = e.clientX;
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!drag) return;
+        const delta = drag.x - drag.startX;
+        setColumnWidth(side, drag.startWidth + (side === 'left' ? delta : -delta), false);
+        drag.applied = true;
+        // Il grafico si ridisegna durante il trascinamento, al massimo ogni 100 ms
+        const now = Date.now();
+        if (now - lastRedraw > 100) {
+          lastRedraw = now;
+          redrawCurrentChartFromCache();
+        }
+      });
+    });
+
+    const endDrag = (e) => {
+      if (!drag) return;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      const delta = (e.clientX ?? drag.x) - drag.startX;
+      // Anche se si torna al punto di partenza, la larghezza intermedia già mostrata va corretta
+      const moved = Math.abs(delta) > 0 || drag.applied;
+      if (moved) setColumnWidth(side, drag.startWidth + (side === 'left' ? delta : -delta), true);
+      drag = null;
+      handle.classList.remove('active');
+      document.body.classList.remove('col-resizing');
+      if (handle.hasPointerCapture?.(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+      if (moved) notifyColumnLayoutChanged();
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+
+    handle.addEventListener('dblclick', () => {
+      resetColumnWidth(side);
+      notifyColumnLayoutChanged();
+    });
+
+    // Tastiera: frecce per allargare o stringere (Maiusc per passi più grandi)
+    handle.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const step = COLUMN_KEY_STEP * (e.shiftKey ? 3 : 1);
+      const grow = (e.key === 'ArrowRight') === (side === 'left');
+      setColumnWidth(side, getCurrentColumnWidths()[side] + (grow ? step : -step), true);
+      notifyColumnLayoutChanged();
+    });
+  });
 }
 
 function redrawCurrentChart() {
   if (AppState.selectedAsset) {
     loadAndRenderChart(AppState.selectedAsset, AppState.activeTimeframe, { renderOnly: true });
+  }
+}
+
+// Ridisegna il grafico con i soli dati già in memoria (cambio di larghezza delle colonne)
+function redrawCurrentChartFromCache() {
+  if (AppState.selectedAsset) {
+    loadAndRenderChart(AppState.selectedAsset, AppState.activeTimeframe, { renderOnly: true, noFetch: true });
   }
 }
 
@@ -12320,6 +12545,7 @@ Crea più portafogli, monitora P&L e pesi percentuali, verifica sovrapposizioni 
 ### Impostazioni, Backup, Cloud & Installazione App
 - **Impostazioni (icona ingranaggio)**: scegli la **Valuta Base** (\`EUR €\` / \`USD $\`), la **Frequenza di aggiornamento automatico** (\`5s\`, \`15s\`, \`60s\`) e usa **Esporta / Importa Dati** per creare o ripristinare un backup completo in locale. Dopo l'accesso trovi anche la sezione **IA ONLINE: provider e chiave API**: scegli il provider usato dal pulsante \`✦ IA ONLINE\` (Gemini, Claude o ChatGPT), leggi come ottenere la sua chiave e inseriscila, cambiala o rimuovila da questo dispositivo.
 - **Account (icona profilo)**: effettua l'accesso per sincronizzare automaticamente portafogli, watchlist, note e impostazioni tra Desktop e Mobile, oppure forza il salvataggio manuale con **Sincronizza Adesso**.
+- **Larghezza delle colonne (Desktop)**: trascina con il mouse il bordo tra la *Watchlist* e il grafico, o tra il grafico e il pannello degli strumenti, per allargare o stringere le colonne laterali; la colonna centrale prende lo spazio che resta. Puoi anche selezionare il bordo con \`Tab\` e usare le frecce \`←\` \`→\` (con \`Maiusc\` per passi più grandi). Un doppio clic sul bordo ripristina la larghezza predefinita. Le larghezze restano solo su questo dispositivo.
 - **Installa App**: usa il pulsante **Installa App** nella barra superiore (o l'opzione del browser) per installare MarketPulse Pro come applicazione autonoma su PC, Mac, Chromebook, iOS e Android.`;
 
 async function openHelpGuideModal() {

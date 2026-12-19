@@ -265,18 +265,66 @@ body {
 }
 
 /* App Main Container (3-Column Layout) */
+/* Le larghezze laterali sono variabili: le maniglie .col-resizer le cambiano (stile inline) */
 .app-main {
+  --col-left: 320px;
+  --col-right: 340px;
   flex: 1;
   display: grid;
-  grid-template-columns: 320px 1fr 340px;
+  grid-template-columns: var(--col-left) minmax(0, 1fr) var(--col-right);
   overflow: hidden;
   height: calc(100vh - var(--header-height));
+  position: relative;
 }
 
 @media (min-width: 901px) and (max-width: 1200px) {
   .app-main {
-    grid-template-columns: 280px 1fr 300px;
+    --col-left: 280px;
+    --col-right: 300px;
   }
+}
+
+/* Maniglie di ridimensionamento sui bordi tra le colonne */
+.col-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  z-index: 30;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+#colResizerLeft {
+  left: calc(var(--col-left) - 3px);
+}
+
+#colResizerRight {
+  right: calc(var(--col-right) - 4px);
+}
+
+.col-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 3px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.col-resizer:hover::after,
+.col-resizer:focus-visible::after,
+.col-resizer.active::after {
+  background: var(--accent-blue);
+}
+
+body.col-resizing,
+body.col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 /* Left Panel: Watchlist & Asset Explorer */
@@ -1641,6 +1689,11 @@ body {
    MOBILE VERTICAL SCROLL LAYOUT (iOS / Android & Viewports <= 900px)
    ========================================================================== */
 @media (max-width: 900px), (pointer: coarse) and (max-width: 1024px) {
+  /* Una sola colonna: niente maniglie di ridimensionamento */
+  .col-resizer {
+    display: none !important;
+  }
+
   /* Natural full-page vertical scrolling on mobile */
   html, body {
     height: auto !important;
