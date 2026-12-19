@@ -19,6 +19,15 @@ La **Watchlist** è l'elenco principale degli strumenti monitorati (colonna di s
 2. Clicca su qualsiasi riga della watchlist per **selezionare l'asset**: tutte le altre sezioni (*Analisi Asset*, *Grafico*, *Valutazione IA* e *Rischio*) si aggiorneranno istantaneamente su quel titolo.
 3. Su Desktop puoi usare il tasto **`F`** per aggiungere o rimuovere l'asset selezionato dai Preferiti.
 
+### I Migliori 10 del Giorno
+Aprendo le schede **Azioni**, **ETF**, **Obbligazioni** o **Crypto**, in cima alla lista trovi il riquadro **🏆 Migliori 10**: i dieci strumenti della categoria più interessanti da acquistare in questo momento, sopra ai titoli della tua watchlist.
+- **Da dove vengono**: l'app analizza un elenco di strumenti liquidi e acquistabili da un risparmiatore italiano (azioni USA ed europee, ETF UCITS, ETF obbligazionari UCITS, crypto principali) e li ordina con un **punteggio d'acquisto da 0 a 100**. Il punteggio premia il rendimento corretto per il rischio (Sortino), il rendimento a 1 anno e il trend sopra la media a 200 sedute, e penalizza volatilità e ribasso massimo. È lo stesso punteggio del profilo *Bilanciato* della proposta di portafoglio.
+- **Cosa vedi in ogni riga**: posizione in classifica, simbolo e nome, **rendimento a 1 anno**, volatilità annua, direzione del trend (`trend ↑` o `trend ↓`) e punteggio.
+- **Aggiornamento una volta al giorno**: la classifica si calcola in background al primo avvio della giornata, con dati scaricati quel giorno, e resta la stessa fino al giorno dopo (se l'app resta aperta, si aggiorna da sola dopo la mezzanotte). In alto a destra del riquadro trovi la data. Se i dati di mercato non sono raggiungibili, l'app mostra l'ultima classifica disponibile e riprova dopo 30 minuti.
+- **Aprire un titolo**: tocca una riga per aggiungerlo alla watchlist e aprirne subito grafico e analisi. Il segno `✓` indica che è già nella tua watchlist, il `+` che verrà aggiunto; il `!` segnala che nella watchlist c'è già un altro strumento con lo stesso simbolo (per esempio un'azione con il ticker di una crypto), e la riga non si può aprire. Gli ETF obbligazionari aggiunti compaiono nella scheda **ETF**.
+- **Ridurre il riquadro**: tocca l'intestazione **🏆 Migliori 10** per chiuderlo o riaprirlo; la scelta viene ricordata. Durante una ricerca il riquadro è nascosto.
+- La classifica resta solo su questo dispositivo (non viene sincronizzata nel Cloud) e non è un consiglio d'investimento.
+
 ### Ricerca Rapida e Aggiunta di Nuovi Titoli (`+ Aggiungi`)
 - **Ricerca immediata**: usa la casella in alto (oppure premi **`/`** da tastiera) e digita parte del **nome** (es. *Ferrari*, *Apple*, *Nvidia*), il **Ticker** (es. *NVDA*, *VWCE.DE*) oppure il codice **ISIN** per filtrare o trovare subito un titolo.
 - **Aggiungere un nuovo strumento con `+ Aggiungi`**:

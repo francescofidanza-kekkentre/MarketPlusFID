@@ -4193,3 +4193,224 @@ body {
   border-color: var(--accent-blue);
 }
 .btn-secondary:disabled { opacity: 0.6; cursor: default; }
+
+/* Migliori 10 del giorno (schede Azioni, ETF, Obbligazioni, Crypto) */
+.top-picks {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.top-picks-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.top-picks-head:hover {
+  background: var(--bg-card-hover);
+}
+
+.top-picks-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.top-picks-day {
+  margin-left: auto;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.top-picks-caret {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  width: 10px;
+  text-align: center;
+}
+
+.top-picks.collapsed .top-picks-body {
+  display: none;
+}
+
+.top-picks-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 4px 6px;
+  border-top: 1px solid var(--border-color);
+}
+
+.top-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.top-pick-item:hover,
+.top-pick-item:focus-visible {
+  background: var(--bg-card-hover);
+  border-color: var(--border-color);
+  outline: none;
+}
+
+.top-pick-rank {
+  width: 18px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.top-pick-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.top-pick-symbol {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.top-pick-name {
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-pick-stats {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.top-pick-ret {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.top-pick-ret.up {
+  color: var(--color-up);
+}
+
+.top-pick-ret.down {
+  color: var(--color-down);
+}
+
+.top-pick-sub {
+  font-size: 0.62rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.top-pick-score {
+  flex-shrink: 0;
+  min-width: 28px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: var(--accent-blue-dim);
+  color: var(--accent-blue);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.top-pick-add {
+  flex-shrink: 0;
+  width: 18px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--accent-blue);
+  text-align: center;
+}
+
+.top-pick-add.owned {
+  color: var(--color-up);
+}
+
+.top-picks-status {
+  padding: 8px 10px 2px;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.top-picks-note {
+  padding: 6px 10px 0;
+  font-size: 0.62rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.watchlist-own-label {
+  padding: 10px 6px 2px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.watchlist-own-empty {
+  padding: 8px 10px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.top-pick-item.conflict {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.top-pick-add.conflict {
+  color: var(--color-warning);
+}
+
+.port-ai-suggestion-add:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+  color: var(--color-warning);
+}
+
+.top-pick-meta {
+  min-width: 56px;
+}
+
+.top-pick-symbol {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Pannello watchlist stretto: volatilità e trend restano nel tooltip della riga */
+@media (min-width: 901px) and (max-width: 1200px), (max-width: 380px) {
+  .top-pick-sub {
+    display: none;
+  }
+}

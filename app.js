@@ -627,9 +627,14 @@ document.addEventListener('DOMContentLoaded', () => {
       scheduleLivePollInterval();
       setInterval(updateMarketHours, 60000);
 
+      // Migliori 10 del giorno: calcolati in background poco dopo l'avvio, una volta al giorno
+      setTimeout(() => refreshTopPicks(), TOP_PICKS_STARTUP_DELAY_MS);
+
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
           pollLivePrices();
+          // App rimasta aperta oltre la mezzanotte: nuova classifica
+          refreshTopPicks();
         }
       });
 
@@ -1694,6 +1699,8 @@ async function pollLivePrices() {
           renderAssetList();
           if (AppState.selectedAsset && updatedSyms.includes(AppState.selectedAsset.symbol)) {
             updateSelectedAssetHeader();
+            // Come per le azioni: una crypto appena aggiunta senza prezzo riceve qui i livelli di rischio
+            updateRiskCalculatorPreloads(AppState.selectedAsset);
             redrawCurrentChart();
           }
         }
@@ -2267,7 +2274,7 @@ function getAssetCompartmentInfo(asset) {
 
   const text = `${asset.name || ''} ${certData.underlying || ''} ${asset.sector || ''}`.toLowerCase();
   // Prima dei settori generici: "Corp Bond ex-Financials" è un fondo obbligazionario, non una banca
-  if (asset.type === 'bond' || /btp|bund|treasury|obbligazion|govt bond|corp bond|government bond|aggregate bond|overnight rate|monetario/.test(text)) {
+  if (asset.type === 'bond' || /btp|bund|treasury|obbligazion|govt bond|corp bond|corporate bond|government bond|aggregate bond|overnight rate|monetario/.test(text)) {
     return { sector: 'Obbligazionario / Titoli di Stato', techWeight: 0, isBroadIndex: false };
   }
   if (/semicond|chip|tech|software|cloud|cyber|ai |nasdaq|nvidia|apple|microsoft|alphabet|meta|asml/.test(text)) {
@@ -3254,7 +3261,7 @@ function renderGeminiSuggestedAssetsGrid(recommendedAdditions) {
     <div class="port-ai-suggestions-grid">
       ${recommendedAdditions.slice(0, 3).map(item => {
         const rawSym = String(item.symbol || '').trim();
-        const inAppAsset = (AppState.assets || []).find(a => a.symbol.toUpperCase() === rawSym.toUpperCase());
+        const { asset: inAppAsset, conflict: symConflict } = resolveSuggestionWatchlistAsset(item, rawSym);
         const symEsc = escapePortfolioHtml(rawSym);
         const nameEsc = escapePortfolioHtml(item.name || '');
         const typeEsc = escapePortfolioHtml(item.assetType || (inAppAsset ? inAppAsset.type.toUpperCase() : 'ASSET'));
@@ -3275,7 +3282,9 @@ function renderGeminiSuggestedAssetsGrid(recommendedAdditions) {
                 <span class="port-ai-suggestion-type">${typeEsc}</span>
                 ${inAppAsset
                   ? `<button type="button" class="port-ai-suggestion-add" data-add-symbol="${escapePortfolioHtml(inAppAsset.symbol)}" title="Aggiungi ${escapePortfolioHtml(inAppAsset.symbol)} al portafoglio">+</button>`
-                  : (item.poolAsset ? `<button type="button" class="port-ai-suggestion-add" data-pool-symbol="${symEsc}" title="Aggiungi ${symEsc} alla watchlist e al portafoglio">+</button>` : '')}
+                  : (symConflict
+                    ? `<button type="button" class="port-ai-suggestion-add" disabled title="Nella watchlist c'è già un altro strumento con il simbolo ${symEsc}">!</button>`
+                    : (item.poolAsset ? `<button type="button" class="port-ai-suggestion-add" data-pool-symbol="${symEsc}" title="Aggiungi ${symEsc} alla watchlist e al portafoglio">+</button>` : ''))}
               </div>
             </div>
             <div class="port-ai-suggestion-name">${nameEsc}</div>
@@ -3357,7 +3366,17 @@ const MARKET_UNIVERSE = {
     { symbol: 'IUSN.DE', name: 'iShares MSCI World Small Cap UCITS ETF (Acc)', currency: 'EUR', exchange: 'XETRA' },
     { symbol: 'ZPRV.DE', name: 'SPDR MSCI USA Small Cap Value Weighted UCITS ETF', currency: 'EUR', exchange: 'XETRA' },
     { symbol: 'MEUD.PA', name: 'Amundi Core Stoxx Europe 600 UCITS ETF Acc', currency: 'EUR', exchange: 'Euronext Paris' },
-    { symbol: '4GLD.DE', name: 'Xetra-Gold (ETC sull\'oro fisico)', currency: 'EUR', exchange: 'XETRA' }
+    { symbol: '4GLD.DE', name: 'Xetra-Gold (ETC sull\'oro fisico)', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'XDWD.DE', name: 'Xtrackers MSCI World UCITS ETF 1C', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'IUSQ.DE', name: 'iShares MSCI ACWI UCITS ETF (Acc)', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'EUNK.DE', name: 'iShares Core MSCI Europe UCITS ETF (Acc)', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'EXSA.DE', name: 'iShares STOXX Europe 600 UCITS ETF (DE)', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'SXR7.DE', name: 'iShares Core MSCI EMU UCITS ETF (Acc)', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'EXS1.DE', name: 'iShares Core DAX UCITS ETF (DE)', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'QDVE.DE', name: 'iShares S&P 500 Information Technology Sector UCITS ETF', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'XDWH.DE', name: 'Xtrackers MSCI World Health Care UCITS ETF 1C', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'XDEM.DE', name: 'Xtrackers MSCI World Momentum UCITS ETF 1C', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'IQQH.DE', name: 'iShares Global Clean Energy Transition UCITS ETF', currency: 'EUR', exchange: 'XETRA' }
   ],
   bond: [
     { symbol: 'XGLE.DE', name: 'Xtrackers Eurozone Government Bond UCITS ETF 1C', currency: 'EUR', exchange: 'XETRA' },
@@ -3369,7 +3388,13 @@ const MARKET_UNIVERSE = {
     { symbol: 'EUNA.DE', name: 'iShares Core Global Aggregate Bond UCITS ETF EUR Hedged (Acc)', currency: 'EUR', exchange: 'XETRA' },
     { symbol: 'XG7S.DE', name: 'Xtrackers Global Government Bond UCITS ETF 5C', currency: 'EUR', exchange: 'XETRA' },
     { symbol: 'IBB1.DE', name: 'iShares $ Treasury Bond 7-10yr UCITS ETF EUR Hedged', currency: 'EUR', exchange: 'XETRA' },
-    { symbol: 'XEON.DE', name: 'Xtrackers EUR Overnight Rate Swap UCITS ETF 1C (monetario)', currency: 'EUR', exchange: 'XETRA' }
+    { symbol: 'XEON.DE', name: 'Xtrackers EUR Overnight Rate Swap UCITS ETF 1C (monetario)', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'DBXP.DE', name: 'Xtrackers Eurozone Government Bond 1-3 UCITS ETF 1C', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'SXRQ.DE', name: 'iShares € Govt Bond 7-10yr UCITS ETF (Acc)', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'IBCI.DE', name: 'iShares € Inflation Linked Govt Bond UCITS ETF (Acc)', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'EUNW.DE', name: 'iShares € High Yield Corp Bond UCITS ETF (Dist)', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'XHYA.DE', name: 'Xtrackers EUR High Yield Corporate Bond UCITS ETF 1C', currency: 'EUR', exchange: 'XETRA' },
+    { symbol: 'VUCP.DE', name: 'Vanguard USD Corporate Bond UCITS ETF', currency: 'EUR', exchange: 'XETRA' }
   ],
   crypto: [
     { symbol: 'BTC', name: 'Bitcoin (USDT)' },
@@ -3383,7 +3408,15 @@ const MARKET_UNIVERSE = {
     { symbol: 'AVAX', name: 'Avalanche (USDT)' },
     { symbol: 'LINK', name: 'Chainlink (USDT)' },
     { symbol: 'DOT', name: 'Polkadot (USDT)' },
-    { symbol: 'LTC', name: 'Litecoin (USDT)' }
+    { symbol: 'LTC', name: 'Litecoin (USDT)' },
+    { symbol: 'SUI', name: 'Sui (USDT)' },
+    { symbol: 'TON', name: 'Toncoin (USDT)' },
+    { symbol: 'NEAR', name: 'NEAR Protocol (USDT)' },
+    { symbol: 'XLM', name: 'Stellar (USDT)' },
+    { symbol: 'BCH', name: 'Bitcoin Cash (USDT)' },
+    { symbol: 'HBAR', name: 'Hedera (USDT)' },
+    { symbol: 'UNI', name: 'Uniswap (USDT)' },
+    { symbol: 'ATOM', name: 'Cosmos (USDT)' }
   ]
 };
 
@@ -3478,10 +3511,20 @@ function saveMarketPoolCache(cache) {
   }
 }
 
+// Download fallito: i dati precedenti restano (scaduti, quindi esclusi dal pool) ma il tentativo è
+// registrato, così chi controlla se l'analisi è finita non aspetta uno strumento che non risponde
+function markMarketPoolItemFailed(items, symbol) {
+  const cur = items[symbol];
+  items[symbol] = cur && cur.lastClose != null ? { ...cur, failedAt: Date.now() } : { failedAt: Date.now() };
+}
+
 // Storico giornaliero di un asset dell'universo, tenuto solo in memoria (non entra nella cache della watchlist)
 async function fetchMarketUniverseBars(asset) {
   if (asset.type === 'crypto') {
+    // Stessa attesa delle quotazioni live se Binance ha chiesto di rallentare
+    if (binanceBackoffUntil > Date.now()) throw new Error('Binance: attesa per limite di richieste');
     const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${asset.symbol}USDT&interval=1d&limit=400`, { signal: AbortSignal.timeout(8000) });
+    if (noteBinanceRateLimit(res)) throw new Error('Binance: limite di richieste');
     if (!res.ok) return null;
     const raw = await res.json();
     if (!Array.isArray(raw)) return null;
@@ -3505,7 +3548,8 @@ function pickPlanMetrics(m) {
 // Scarica e misura l'universo delle categorie richieste. La cache vale per singolo strumento
 // (12 ore se scaricato, 30 minuti se fallito), così un disservizio parziale non blocca la categoria.
 // Con maxWaitMs si smette di aspettare dopo quel tempo e si usano i dati già pronti; i download in
-// corso completano in background e aggiornano la cache.
+// corso completano in background e aggiornano la cache. Con freshSince i dati scaricati prima di
+// quell'istante si riscaricano anche se hanno meno di 12 ore.
 async function ensureMarketPoolMetrics(categories, onProgress, opts = {}) {
   const cache = loadMarketPoolCache();
   const now = Date.now();
@@ -3513,17 +3557,21 @@ async function ensureMarketPoolMetrics(categories, onProgress, opts = {}) {
   categories.forEach(type => {
     if (!MARKET_UNIVERSE[type]) return;
     const list = [];
+    const retry = [];
     perCategory.push(list);
     if (!cache[type] || typeof cache[type] !== 'object') cache[type] = { items: {} };
     const items = cache[type].items || (cache[type].items = {});
     MARKET_UNIVERSE[type].forEach(item => {
       const it = items[item.symbol];
       const ts = it ? (it.ts ?? cache[type].ts ?? 0) : 0;
-      const fresh = it && (it.lastClose != null
-        ? now - ts < MARKET_POOL_MAX_AGE_MS
-        : now - (it.failedAt || 0) < MARKET_POOL_RETRY_FAILED_MS);
-      if (!fresh) list.push(buildMarketUniverseAsset(type, item));
+      // Fallito da poco: si aspetta 30 minuti anche se restano dati scaduti di un download precedente
+      const since = opts.freshSince || 0;
+      const fresh = it && ((it.lastClose != null && now - ts < MARKET_POOL_MAX_AGE_MS && ts >= since)
+        || (now - (it.failedAt || 0) < MARKET_POOL_RETRY_FAILED_MS && (it.failedAt || 0) >= since));
+      if (!fresh) (it && it.failedAt ? retry : list).push(buildMarketUniverseAsset(type, item));
     });
+    // Prima gli strumenti mai provati, poi quelli falliti: chi non risponde non consuma il tempo degli altri
+    list.push(...retry);
   });
   // Coda alternata tra le categorie: se scade il tempo massimo, ogni categoria ha già qualche strumento
   const todo = [];
@@ -3543,12 +3591,12 @@ async function ensureMarketPoolMetrics(categories, onProgress, opts = {}) {
         if (Array.isArray(bars) && bars.length >= MARKET_POOL_MIN_BARS) {
           const m = computeAdvancedAssetMetrics(bars, { isCrypto: asset.type === 'crypto' });
           items[asset.symbol] = { ...pickPlanMetrics(m), lastClose: bars[bars.length - 1].close, ts: Date.now() };
-        } else if (!items[asset.symbol] || items[asset.symbol].lastClose == null) {
-          items[asset.symbol] = { failedAt: Date.now() };
+        } else {
+          markMarketPoolItemFailed(items, asset.symbol);
         }
       } catch (e) {
         console.warn('[Proposta locale] Storico non disponibile per', asset.symbol, e);
-        if (!items[asset.symbol] || items[asset.symbol].lastClose == null) items[asset.symbol] = { failedAt: Date.now() };
+        markMarketPoolItemFailed(items, asset.symbol);
       }
       done++;
       if (!stopped) onProgress(done, todo.length);
@@ -3602,6 +3650,13 @@ function isMarketPoolItemFresh(it, categoryTs) {
   return Date.now() - (it.ts ?? categoryTs ?? 0) < MARKET_POOL_MAX_AGE_MS;
 }
 
+// Strumento già posseduto: per simbolo o perché corrisponde a una posizione con un altro simbolo (VWCE e VWCE.DE)
+function isPoolAssetExcluded(asset, excludeSymbols) {
+  if (excludeSymbols.has(String(asset.symbol).toUpperCase())) return true;
+  const match = findWatchlistMatchForPoolAsset(asset).asset;
+  return Boolean(match && excludeSymbols.has(String(match.symbol).toUpperCase()));
+}
+
 // Pool: i migliori 5 per categoria secondo il profilo di rischio e l'orizzonte
 function buildMarketPool(activePf, cache, excludeSymbols = null) {
   const risk = normalizePortfolioRiskKey(activePf.riskProfile);
@@ -3622,7 +3677,7 @@ function buildMarketPool(activePf, cache, excludeSymbols = null) {
         .map(item => ({ asset: buildMarketUniverseAsset(type, item), metrics: items[item.symbol] }));
     }
     pool[type] = entries
-      .filter(e => !excludeSymbols || !excludeSymbols.has(String(e.asset.symbol).toUpperCase()))
+      .filter(e => !excludeSymbols || !isPoolAssetExcluded(e.asset, excludeSymbols))
       .map(e => ({ ...e, ...scorePlanMetrics(e.metrics, type, risk, horizon) }))
       .filter(e => e.score != null || type === 'certificate')
       .sort((a, b) => (b.score ?? -1) - (a.score ?? -1))
@@ -3778,10 +3833,59 @@ function bindMarketPoolAddButtons(portBox) {
 }
 
 // Aggiunge alla watchlist un asset proposto dal pool di mercato (se non c'è già) e restituisce il simbolo
-function addMarketPoolAssetToWatchlist(poolAsset) {
+// Famiglia di uno strumento per i confronti con il pool: la categoria "bond" del pool contiene ETF,
+// quindi ETF e obbligazioni si confrontano tra loro. I certificati non corrispondono mai al pool.
+function getPoolMatchFamily(type) {
+  if (type === 'etf' || type === 'bond') return 'fund';
+  return type || '';
+}
+
+// Le crypto del pool sono misurate sulla coppia USDT; in watchlist una crypto può usare un'altra coppia (BTCEUR)
+function getCryptoTradingPair(asset) {
+  return String(asset.marketSymbol || `${asset.symbol}USDT`).toUpperCase();
+}
+
+// Asset della watchlist che corrisponde a uno strumento del pool. Prima per simbolo: con uno strumento
+// diverso (un'azione con il ticker di una crypto come SUI o BCH, un certificato, una crypto su un'altra
+// coppia) si segnala il conflitto invece di aprire l'altro strumento. Poi per simbolo di mercato, solo
+// tra strumenti dello stesso tipo (VWCE in watchlist e VWCE.DE nel pool sono lo stesso ETF).
+function findWatchlistMatchForPoolAsset(poolAsset) {
+  const sym = String(poolAsset?.symbol || '').toUpperCase();
+  const family = getPoolMatchFamily(poolAsset?.type);
+  const assets = AppState.assets || [];
+  const existing = assets.find(a => String(a.symbol).toUpperCase() === sym);
+  if (existing) {
+    // Stesso ticker ma altro mercato (V con marketSymbol V-CA non è Visa a New York)
+    let conflict = getPoolMatchFamily(existing.type) !== family;
+    if (!conflict) {
+      conflict = family === 'crypto'
+        ? getCryptoTradingPair(existing) !== getCryptoTradingPair(poolAsset)
+        : getYahooSymbol(existing) !== getYahooSymbol(poolAsset);
+    }
+    return { asset: conflict ? null : existing, conflict };
+  }
+  if (poolAsset && family !== 'crypto') {
+    const marketSym = getYahooSymbol(poolAsset);
+    const same = marketSym
+      ? assets.find(a => getPoolMatchFamily(a.type) === family && getYahooSymbol(a) === marketSym)
+      : null;
+    if (same) return { asset: same, conflict: false };
+  }
+  return { asset: null, conflict: false };
+}
+
+// Corrispondenza in watchlist per un suggerimento della proposta (con i dati del pool, se presenti)
+function resolveSuggestionWatchlistAsset(item, rawSym) {
+  if (item && item.poolAsset) return findWatchlistMatchForPoolAsset(item.poolAsset);
+  const sym = String(rawSym || '').toUpperCase();
+  return { asset: (AppState.assets || []).find(a => String(a.symbol).toUpperCase() === sym) || null, conflict: false };
+}
+
+function addMarketPoolAssetToWatchlist(poolAsset, opts = {}) {
   if (!poolAsset || !poolAsset.symbol) return null;
-  const existing = (AppState.assets || []).find(a => a.symbol.toUpperCase() === poolAsset.symbol.toUpperCase());
-  if (existing) return existing.symbol;
+  const match = findWatchlistMatchForPoolAsset(poolAsset);
+  if (match.conflict) return null;
+  if (match.asset) return match.asset.symbol;
   const newAsset = {
     symbol: poolAsset.symbol,
     name: poolAsset.name,
@@ -3795,13 +3899,360 @@ function addMarketPoolAssetToWatchlist(poolAsset) {
     high: null,
     low: null,
     volume: null,
-    favorite: true
+    favorite: opts.favorite !== false
   };
   if (poolAsset.marketSymbol) newAsset.marketSymbol = poolAsset.marketSymbol;
   AppState.assets.unshift(newAsset);
   saveAssetsToStorage();
   renderAssetList();
   return newAsset.symbol;
+}
+
+// ---------------------------------------------------------------------------
+// Migliori 10 del giorno nelle schede Azioni, ETF, Obbligazioni e Crypto.
+// Classifica l'universo di mercato con lo stesso punteggio del profilo Bilanciato
+// della proposta (rendimento corretto per il rischio, momentum, trend, volatilità,
+// ribasso massimo) e la tiene ferma per tutta la giornata: si ricalcola al primo
+// avvio di un nuovo giorno. Resta sul dispositivo: non entra in Firestore né nel backup.
+// ---------------------------------------------------------------------------
+const TOP_PICKS_STORAGE_KEY = 'mp_top_picks_v1';
+const TOP_PICKS_COLLAPSED_KEY = 'mp_top_picks_collapsed';
+const TOP_PICKS_SIZE = 10;
+const TOP_PICKS_TYPES = ['stock', 'etf', 'bond', 'crypto'];
+const TOP_PICKS_MAX_WAIT_MS = 60000;
+const TOP_PICKS_STARTUP_DELAY_MS = 4000;
+const TOP_PICKS_LABELS = { stock: 'azioni', etf: 'ETF', bond: 'ETF obbligazionari', crypto: 'crypto' };
+const TopPicksState = { data: null, loading: false, progress: null, failedTypes: new Set(), cooldownDay: null, cooldownUntil: 0, retryTimer: null, collapsed: null };
+
+// Giorno locale (non UTC): la lista cambia a mezzanotte dell'utente
+function getTopPicksDayKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function getTopPicksData() {
+  if (TopPicksState.data) return TopPicksState.data;
+  let parsed = null;
+  try {
+    parsed = JSON.parse(localStorage.getItem(TOP_PICKS_STORAGE_KEY) || 'null');
+  } catch (e) {}
+  TopPicksState.data = parsed && typeof parsed === 'object' && parsed.lists && typeof parsed.lists === 'object'
+    ? parsed
+    : { lists: {} };
+  return TopPicksState.data;
+}
+
+function saveTopPicksData(data) {
+  TopPicksState.data = data;
+  try {
+    localStorage.setItem(TOP_PICKS_STORAGE_KEY, JSON.stringify(data));
+  } catch (e) {
+    console.warn('[Migliori 10] Lista non salvata:', e);
+  }
+}
+
+// Una lista è completa se è di oggi, viene da un'analisi di tutto l'universo della categoria
+// e ha 10 titoli (o tutto l'universo, se più piccolo)
+function isTopPicksListComplete(list, type, day) {
+  if (!list || list.day !== day || !Array.isArray(list.items) || list.complete !== true) return false;
+  return list.items.length >= Math.min(TOP_PICKS_SIZE, (MARKET_UNIVERSE[type] || []).length);
+}
+
+// Quota minima di strumenti con dati validi perché la classifica del giorno sia definitiva
+const TOP_PICKS_MIN_COVERAGE = 0.8;
+
+// true se ogni strumento della categoria è stato esaminato in questo giro (scaricato oppure fallito
+// da poco) e almeno l'80% ha dati validi. Un'analisi interrotta dal tempo massimo o molti errori
+// (per esempio un limite di richieste) fanno riprovare; uno strumento sempre in errore no.
+function isTopPicksScanFinished(type, cache) {
+  const entry = cache[type] || {};
+  const items = entry.items || {};
+  const now = Date.now();
+  const universe = MARKET_UNIVERSE[type] || [];
+  let ok = 0;
+  const allSeen = universe.every(item => {
+    const it = items[item.symbol];
+    if (isTopPicksItemFresh(it, entry)) {
+      ok++;
+      return true;
+    }
+    // Conta solo un errore di oggi: uno di ieri sera non dice nulla sulla classifica di oggi
+    return Boolean(it && it.failedAt && now - it.failedAt < MARKET_POOL_RETRY_FAILED_MS && it.failedAt >= getTopPicksDayStart());
+  });
+  return allSeen && ok >= Math.ceil(universe.length * TOP_PICKS_MIN_COVERAGE);
+}
+
+// Mezzanotte locale (più un minuto): l'app rimasta aperta passa alla classifica del nuovo giorno
+function msUntilNextTopPicksDay(now = new Date()) {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 1, 0);
+  return Math.max(60000, next - now);
+}
+
+// Inizio del giorno locale: la classifica di oggi usa solo dati scaricati oggi
+function getTopPicksDayStart(d = new Date()) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+function isTopPicksItemFresh(it, entry) {
+  return isMarketPoolItemFresh(it, entry.ts) && (it.ts ?? entry.ts ?? 0) >= getTopPicksDayStart();
+}
+
+function buildTopPicksList(type, cache) {
+  const entry = cache[type] || {};
+  const items = entry.items || {};
+  return (MARKET_UNIVERSE[type] || [])
+    .filter(item => isTopPicksItemFresh(items[item.symbol], entry))
+    .map(item => {
+      const m = items[item.symbol];
+      const { score, ret } = scorePlanMetrics(m, type, 'bilanciato', '>12 MESI');
+      return {
+        ...buildMarketUniverseAsset(type, item),
+        score,
+        ret,
+        annVolPct: m.annVolPct,
+        priceVsSma200Pct: m.priceVsSma200Pct,
+        lastClose: m.lastClose
+      };
+    })
+    .filter(e => e.score != null)
+    .sort((a, b) => (b.score - a.score) || ((b.ret ?? -Infinity) - (a.ret ?? -Infinity)))
+    .slice(0, TOP_PICKS_SIZE)
+    .map(e => ({ ...e, score: Math.round(e.score) })); // arrotondato solo per la visualizzazione
+}
+
+// Un solo ricalcolo programmato alla volta (nuovo tentativo o mezzanotte)
+function scheduleTopPicksRefresh(ms) {
+  clearTimeout(TopPicksState.retryTimer);
+  TopPicksState.retryTimer = setTimeout(() => {
+    TopPicksState.retryTimer = null;
+    refreshTopPicks();
+  }, ms);
+}
+
+function getTopPicksProgressText() {
+  const p = TopPicksState.progress;
+  return p ? `Aggiorno la classifica: ${p.done}/${p.total} strumenti...` : 'Aggiorno la classifica...';
+}
+
+function rerenderTopPicksIfVisible() {
+  const search = (document.getElementById('globalSearch')?.value || '').trim();
+  if (TOP_PICKS_TYPES.includes(AppState.activeFilter) && !search) renderAssetList();
+}
+
+// Ricalcola le liste che non sono ancora complete per oggi. Senza force non riprova
+// prima di 30 minuti da un tentativo fallito o parziale dello stesso giorno.
+async function refreshTopPicks(force = false) {
+  if (TopPicksState.loading) return;
+  const day = getTopPicksDayKey();
+  const lists = getTopPicksData().lists;
+  const types = TOP_PICKS_TYPES.filter(t => force || !isTopPicksListComplete(lists[t], t, day));
+  if (types.length === 0) {
+    if (!TopPicksState.retryTimer) scheduleTopPicksRefresh(msUntilNextTopPicksDay());
+    return;
+  }
+  if (!force && TopPicksState.cooldownDay === day && Date.now() < TopPicksState.cooldownUntil) return;
+  clearTimeout(TopPicksState.retryTimer);
+  TopPicksState.retryTimer = null;
+  Object.assign(TopPicksState, { loading: true, progress: null });
+  rerenderTopPicksIfVisible();
+  let incomplete = false;
+  try {
+    // L'avanzamento aggiorna solo il testo di stato: ridisegnare la lista a ogni strumento
+    // farebbe perdere focus e clic sulle righe
+    const cache = await ensureMarketPoolMetrics(types, (done, total) => {
+      TopPicksState.progress = total > 0 ? { done, total } : null;
+      const statusEl = document.getElementById('topPicksStatus');
+      if (statusEl) statusEl.textContent = getTopPicksProgressText();
+    }, { maxWaitMs: TOP_PICKS_MAX_WAIT_MS, freshSince: getTopPicksDayStart() });
+    // Analisi finita dopo la mezzanotte: niente salvataggio con la data di ieri, si riparte col nuovo giorno
+    if (getTopPicksDayKey() !== day) return;
+    // Unisce la lista salvata da un'altra scheda dell'app a quella in memoria, che resta valida
+    // anche se localStorage non accetta scritture: per categoria vince la lista completa o più recente
+    const memory = getTopPicksData();
+    TopPicksState.data = null;
+    const stored = getTopPicksData();
+    const data = { lists: { ...memory.lists } };
+    Object.entries(stored.lists).forEach(([type, list]) => {
+      const cur = data.lists[type];
+      const better = !cur
+        || (isTopPicksListComplete(list, type, day) && !isTopPicksListComplete(cur, type, day))
+        || (isTopPicksListComplete(list, type, day) === isTopPicksListComplete(cur, type, day) && (list?.ts || 0) > (cur.ts || 0));
+      if (better) data.lists[type] = list;
+    });
+    types.forEach(type => {
+      // Un'altra scheda dell'app può aver già salvato la lista completa di oggi: non si sovrascrive
+      if (!force && isTopPicksListComplete(data.lists[type], type, day)) {
+        TopPicksState.failedTypes.delete(type);
+        return;
+      }
+      const items = buildTopPicksList(type, cache);
+      // Una lista vuota non si salva: resta quella di ieri (se c'è) e la categoria risulta non aggiornata
+      if (items.length > 0) {
+        data.lists[type] = { day, ts: Date.now(), complete: isTopPicksScanFinished(type, cache), items };
+        TopPicksState.failedTypes.delete(type);
+      } else {
+        TopPicksState.failedTypes.add(type);
+      }
+      if (!isTopPicksListComplete(data.lists[type], type, day)) incomplete = true;
+    });
+    saveTopPicksData(data);
+  } catch (err) {
+    console.warn('[Migliori 10] Errore:', err);
+    types.forEach(type => TopPicksState.failedTypes.add(type));
+    incomplete = true;
+  } finally {
+    TopPicksState.loading = false;
+    TopPicksState.progress = null;
+    // Classifica mancante o parziale: nuovo tentativo tra 30 minuti anche se l'app resta aperta.
+    // Completa: il prossimo calcolo è a mezzanotte.
+    if (getTopPicksDayKey() !== day) {
+      // Analisi finita dopo la mezzanotte: si calcola subito la classifica del nuovo giorno
+      Object.assign(TopPicksState, { cooldownDay: null, cooldownUntil: 0 });
+      scheduleTopPicksRefresh(1000);
+    } else if (incomplete) {
+      Object.assign(TopPicksState, { cooldownDay: day, cooldownUntil: Date.now() + MARKET_POOL_RETRY_FAILED_MS });
+      // Il nuovo giorno non aspetta il tentativo successivo (cooldownDay vale solo per oggi)
+      scheduleTopPicksRefresh(Math.min(MARKET_POOL_RETRY_FAILED_MS + 1000, msUntilNextTopPicksDay()));
+    } else {
+      Object.assign(TopPicksState, { cooldownDay: null, cooldownUntil: 0 });
+      scheduleTopPicksRefresh(msUntilNextTopPicksDay());
+    }
+    rerenderTopPicksIfVisible();
+  }
+}
+
+// Lo stato vive in memoria; localStorage serve solo a ricordarlo tra un avvio e l'altro
+function isTopPicksCollapsed() {
+  if (TopPicksState.collapsed === null) {
+    try {
+      TopPicksState.collapsed = localStorage.getItem(TOP_PICKS_COLLAPSED_KEY) === '1';
+    } catch (e) {
+      TopPicksState.collapsed = false;
+    }
+  }
+  return TopPicksState.collapsed;
+}
+
+function formatTopPicksDay(day) {
+  const [y, m, d] = String(day || '').split('-');
+  return d && m ? `${d}/${m}` : '';
+}
+
+// Riquadro HTML e firma (per non riscriverlo se non cambia nulla)
+function buildTopPicksSection(type) {
+  const list = getTopPicksData().lists[type];
+  const items = list && Array.isArray(list.items) ? list.items : [];
+  const collapsed = isTopPicksCollapsed();
+  const st = TopPicksState;
+  const failed = st.failedTypes.has(type);
+  // 'owned' = già in watchlist, 'conflict' = simbolo usato da un altro strumento, '' = da aggiungere
+  const states = items.map(p => {
+    const match = findWatchlistMatchForPoolAsset(p);
+    return match.conflict ? 'conflict' : (match.asset ? 'owned' : '');
+  });
+  const sig = [
+    type, collapsed, st.loading, failed,
+    list ? list.day : '',
+    items.map((p, i) => `${p.symbol}:${states[i]}`).join(',')
+  ].join('|');
+
+  const label = TOP_PICKS_LABELS[type] || type;
+  const today = getTopPicksDayKey();
+  const isToday = Boolean(list && list.day === today);
+  const dayText = list ? (isToday ? `oggi, ${formatTopPicksDay(list.day)}` : `del ${formatTopPicksDay(list.day)}`) : '';
+
+  const rows = items.map((p, i) => {
+    const symEsc = escapePortfolioHtml(p.symbol);
+    const state = states[i];
+    const retHtml = p.ret != null
+      ? `<span class="top-pick-ret ${planPctClass(p.ret)}">${formatPlanPct(p.ret, true)}</span>`
+      : '<span class="top-pick-ret">—</span>';
+    const sub = [
+      p.annVolPct != null ? `vol ${formatPlanPct(p.annVolPct)}` : '',
+      p.priceVsSma200Pct != null ? (p.priceVsSma200Pct > 0 ? 'trend ↑' : 'trend ↓') : ''
+    ].filter(Boolean).join(' · ');
+    const action = (state === 'conflict'
+      ? `Nella watchlist c'è già un altro strumento con il simbolo ${symEsc}`
+      : (state === 'owned' ? 'Apri il grafico' : 'Aggiungi alla watchlist e apri il grafico'))
+      + (sub ? ` (${sub})` : '');
+    const clickable = state !== 'conflict';
+    return `
+      <div class="top-pick-item ${clickable ? '' : 'conflict'}" ${clickable ? 'role="button" tabindex="0"' : 'aria-disabled="true"'} data-top-symbol="${symEsc}" title="${action}">
+        <span class="top-pick-rank">${i + 1}</span>
+        <div class="top-pick-meta">
+          <span class="top-pick-symbol">${symEsc}</span>
+          <span class="top-pick-name">${escapePortfolioHtml(p.name)}</span>
+        </div>
+        <div class="top-pick-stats">
+          ${retHtml}
+          <span class="top-pick-sub">1 anno${sub ? ` · ${sub}` : ''}</span>
+        </div>
+        <span class="top-pick-score" title="Punteggio d'acquisto (0-100)">${p.score}</span>
+        <span class="top-pick-add ${state}" aria-hidden="true">${state === 'conflict' ? '!' : (state === 'owned' ? '✓' : '+')}</span>
+      </div>
+    `;
+  }).join('');
+
+  let status = '';
+  if (st.loading) {
+    status = getTopPicksProgressText();
+  } else if (failed && !isToday) {
+    status = 'Dati di mercato non raggiungibili: riprovo tra 30 minuti.';
+  } else if (isToday && !isTopPicksListComplete(list, type, today)) {
+    status = `Classifica parziale (${items.length} titoli): la completo tra 30 minuti.`;
+  } else if (items.length === 0) {
+    status = 'La classifica si calcola una volta al giorno, all\'apertura dell\'app.';
+  }
+
+  const html = `
+    <div class="top-picks ${collapsed ? 'collapsed' : ''}" id="topPicksSection">
+      <button type="button" class="top-picks-head" id="topPicksToggle" aria-expanded="${!collapsed}">
+        <span class="top-picks-title">🏆 Migliori 10 ${escapePortfolioHtml(label)}</span>
+        <span class="top-picks-day">${escapePortfolioHtml(dayText)}</span>
+        <span class="top-picks-caret">${collapsed ? '▸' : '▾'}</span>
+      </button>
+      <div class="top-picks-body">
+        ${rows}
+        ${status ? `<div class="top-picks-status" id="topPicksStatus">${escapePortfolioHtml(status)}</div>` : ''}
+        <div class="top-picks-note">Punteggio su rendimento corretto per il rischio, trend, volatilità e ribasso massimo (dati giornalieri, aggiornati una volta al giorno). Non è un consiglio d'investimento.</div>
+      </div>
+    </div>
+    <div class="watchlist-own-label">La tua watchlist</div>
+  `;
+  return { html, sig };
+}
+
+function bindTopPicksEvents(container, type) {
+  const toggle = container.querySelector('#topPicksToggle');
+  if (toggle) {
+    toggle.addEventListener('click', () => {
+      TopPicksState.collapsed = !isTopPicksCollapsed();
+      try {
+        localStorage.setItem(TOP_PICKS_COLLAPSED_KEY, TopPicksState.collapsed ? '1' : '0');
+      } catch (e) {}
+      renderAssetList();
+    });
+  }
+  container.querySelectorAll('.top-pick-item[data-top-symbol]:not(.conflict)').forEach(el => {
+    const open = () => {
+      const list = getTopPicksData().lists[type];
+      const pick = (list?.items || []).find(p => p.symbol === el.getAttribute('data-top-symbol'));
+      if (!pick) return;
+      // Senza prezzo: la chiusura salvata nella classifica può essere vecchia di un giorno e
+      // finirebbe sull'ultima candela del grafico. La quotazione arriva dal normale aggiornamento.
+      const sym = addMarketPoolAssetToWatchlist({ ...pick, lastClose: null }, { favorite: false });
+      const found = sym ? AppState.assets.find(a => a.symbol === sym) : null;
+      if (!found) return;
+      selectAsset(found);
+      if (window.innerWidth <= 900) setMobileActivePage('page-analysis');
+    };
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open();
+      }
+    });
+  });
 }
 
 function renderLocalPortfolioPlanBlock(emptyKey) {
@@ -4074,7 +4525,7 @@ function renderPortfolioAiAnalysisSection() {
             <div class="port-ai-suggestions-grid">
               ${gemState.data.recommendedAdditions.slice(0, 3).map(item => {
                 const rawSym = String(item.symbol || '').trim();
-                const inAppAsset = (AppState.assets || []).find(a => a.symbol.toUpperCase() === rawSym.toUpperCase());
+                const { asset: inAppAsset, conflict: symConflict } = resolveSuggestionWatchlistAsset(item, rawSym);
                 const symEsc = escapePortfolioHtml(rawSym);
                 const nameEsc = escapePortfolioHtml(item.name || '');
                 const typeEsc = escapePortfolioHtml(item.assetType || (inAppAsset ? inAppAsset.type.toUpperCase() : 'ASSET'));
@@ -4087,7 +4538,9 @@ function renderPortfolioAiAnalysisSection() {
                         <span class="port-ai-suggestion-type">${typeEsc}</span>
                         ${inAppAsset
                           ? `<button type="button" class="port-ai-suggestion-add" data-add-symbol="${escapePortfolioHtml(inAppAsset.symbol)}" title="Aggiungi ${escapePortfolioHtml(inAppAsset.symbol)} al portafoglio">+</button>`
-                          : (item.poolAsset ? `<button type="button" class="port-ai-suggestion-add" data-pool-symbol="${symEsc}" title="Aggiungi ${symEsc} alla watchlist e al portafoglio">+</button>` : '')}
+                          : (symConflict
+                    ? `<button type="button" class="port-ai-suggestion-add" disabled title="Nella watchlist c'è già un altro strumento con il simbolo ${symEsc}">!</button>`
+                    : (item.poolAsset ? `<button type="button" class="port-ai-suggestion-add" data-pool-symbol="${symEsc}" title="Aggiungi ${symEsc} alla watchlist e al portafoglio">+</button>` : ''))}
                       </div>
                     </div>
                     <div class="port-ai-suggestion-name">${nameEsc}</div>
@@ -5352,8 +5805,12 @@ function renderAssetList() {
     return;
   }
 
-  const listSig = filtered.map(a => `${a.symbol}:${Boolean(AppState.portfolio && AppState.portfolio[a.symbol])}`).join('|');
-  const canPatchInPlace = container.dataset.listSig === listSig && Boolean(container.querySelector('.asset-item'));
+  // Migliori 10 del giorno in cima alle schede di categoria (nascosti durante la ricerca)
+  const topPicks = (!search && TOP_PICKS_TYPES.includes(filter)) ? buildTopPicksSection(filter) : null;
+  const listSig = (topPicks ? `${topPicks.sig}#` : '')
+    + filtered.map(a => `${a.symbol}:${Boolean(AppState.portfolio && AppState.portfolio[a.symbol])}`).join('|');
+  const canPatchInPlace = container.dataset.listSig === listSig
+    && Boolean(container.querySelector('.asset-item') || (topPicks && filtered.length === 0 && container.querySelector('#topPicksSection')));
 
   if (canPatchInPlace) {
     filtered.forEach(asset => {
@@ -5378,7 +5835,10 @@ function renderAssetList() {
   }
 
   container.dataset.listSig = listSig;
-  container.innerHTML = filtered.map(asset => {
+  const ownEmptyHtml = topPicks && filtered.length === 0
+    ? '<div class="watchlist-own-empty">Nessun titolo di questa categoria nella tua watchlist: tocca uno dei migliori 10 per aggiungerlo.</div>'
+    : '';
+  container.innerHTML = (topPicks ? topPicks.html : '') + ownEmptyHtml + filtered.map(asset => {
     const isSelected = AppState.selectedAsset && AppState.selectedAsset.symbol === asset.symbol;
     const isUp = (asset.change ?? 0) >= 0;
     const changeBadgeClass = isUp ? 'badge-up' : 'badge-down';
@@ -5411,6 +5871,8 @@ function renderAssetList() {
 
   // Render mobile horizontal quick ticker carousel if on mobile
   renderMobileTickerCarousel();
+
+  if (topPicks) bindTopPicksEvents(container, filter);
 
   // Attach click events
   container.querySelectorAll('.asset-item').forEach(el => {
@@ -8669,6 +9131,7 @@ function setupEventListeners() {
       AppState.activeFilter = btn.getAttribute('data-filter');
       btn.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
       renderAssetList();
+      if (TOP_PICKS_TYPES.includes(AppState.activeFilter)) refreshTopPicks();
     });
   });
 
@@ -9005,6 +9468,7 @@ function setMobileActivePage(targetId) {
         AppState.activeFilter = 'stock';
         syncCategoryChipActiveState('stock');
         renderAssetList();
+        refreshTopPicks();
       }
     } else if (pageId === 'page-analysis') {
       ensureRealAssetSelectedForMobile();
@@ -11720,6 +12184,15 @@ La **Watchlist** è l'elenco principale degli strumenti monitorati (colonna di s
 1. Usa la barra dei filtri in alto (**Portafoglio**, **Azioni**, **ETF**, **Obbligazioni**, **Crypto**, **Certificati**, **Preferiti ⭐**) per mostrare solo la categoria desiderata; sugli schermi stretti puoi scorrere i filtri con le frecce laterali.
 2. Clicca su qualsiasi riga della watchlist per **selezionare l'asset**: tutte le altre sezioni (*Analisi Asset*, *Grafico*, *Valutazione IA* e *Rischio*) si aggiorneranno istantaneamente su quel titolo.
 3. Su Desktop puoi usare il tasto **\`F\`** per aggiungere o rimuovere l'asset selezionato dai Preferiti.
+
+### I Migliori 10 del Giorno
+Aprendo le schede **Azioni**, **ETF**, **Obbligazioni** o **Crypto**, in cima alla lista trovi il riquadro **🏆 Migliori 10**: i dieci strumenti della categoria più interessanti da acquistare in questo momento, sopra ai titoli della tua watchlist.
+- **Da dove vengono**: l'app analizza un elenco di strumenti liquidi e acquistabili da un risparmiatore italiano (azioni USA ed europee, ETF UCITS, ETF obbligazionari UCITS, crypto principali) e li ordina con un **punteggio d'acquisto da 0 a 100**. Il punteggio premia il rendimento corretto per il rischio (Sortino), il rendimento a 1 anno e il trend sopra la media a 200 sedute, e penalizza volatilità e ribasso massimo. È lo stesso punteggio del profilo *Bilanciato* della proposta di portafoglio.
+- **Cosa vedi in ogni riga**: posizione in classifica, simbolo e nome, **rendimento a 1 anno**, volatilità annua, direzione del trend (\`trend ↑\` o \`trend ↓\`) e punteggio.
+- **Aggiornamento una volta al giorno**: la classifica si calcola in background al primo avvio della giornata, con dati scaricati quel giorno, e resta la stessa fino al giorno dopo (se l'app resta aperta, si aggiorna da sola dopo la mezzanotte). In alto a destra del riquadro trovi la data. Se i dati di mercato non sono raggiungibili, l'app mostra l'ultima classifica disponibile e riprova dopo 30 minuti.
+- **Aprire un titolo**: tocca una riga per aggiungerlo alla watchlist e aprirne subito grafico e analisi. Il segno \`✓\` indica che è già nella tua watchlist, il \`+\` che verrà aggiunto; il \`!\` segnala che nella watchlist c'è già un altro strumento con lo stesso simbolo (per esempio un'azione con il ticker di una crypto), e la riga non si può aprire. Gli ETF obbligazionari aggiunti compaiono nella scheda **ETF**.
+- **Ridurre il riquadro**: tocca l'intestazione **🏆 Migliori 10** per chiuderlo o riaprirlo; la scelta viene ricordata. Durante una ricerca il riquadro è nascosto.
+- La classifica resta solo su questo dispositivo (non viene sincronizzata nel Cloud) e non è un consiglio d'investimento.
 
 ### Ricerca Rapida e Aggiunta di Nuovi Titoli (\`+ Aggiungi\`)
 - **Ricerca immediata**: usa la casella in alto (oppure premi **\`/\`** da tastiera) e digita parte del **nome** (es. *Ferrari*, *Apple*, *Nvidia*), il **Ticker** (es. *NVDA*, *VWCE.DE*) oppure il codice **ISIN** per filtrare o trovare subito un titolo.
