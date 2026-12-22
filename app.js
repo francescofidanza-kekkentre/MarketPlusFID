@@ -5949,7 +5949,7 @@ function renderAssetList() {
         <div class="asset-meta">
           <div class="asset-symbol-row">
             <span class="asset-symbol">${asset.symbol}</span>
-            <span class="asset-type-badge type-${asset.type}">${asset.type === 'certificate' ? 'CERT' : (asset.type === 'bond' ? 'BOND' : asset.type)}</span>
+            <span class="asset-badge-slot"><span class="asset-type-badge type-${asset.type}">${asset.type === 'certificate' ? 'CERT' : (asset.type === 'bond' ? 'BOND' : asset.type)}</span></span>
             <button class="portfolio-btn ${isInPort ? 'in-portfolio' : ''}" data-symbol="${asset.symbol}" title="${isInPort ? 'In Portafoglio (modifica)' : 'Aggiungi al Portafoglio'}">
               ${isInPort ? '💼' : '💼+'}
             </button>

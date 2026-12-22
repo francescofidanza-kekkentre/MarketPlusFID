@@ -508,11 +508,37 @@ body.col-resizing * {
   display: flex;
   align-items: center;
   gap: 6px;
-  /* Una sola riga visibile: se manca spazio, badge e pulsanti vanno a capo
+  /* Una sola riga visibile: se manca spazio, gli elementi vanno a capo
      e restano nascosti per intero invece di apparire tagliati a metà */
   flex-wrap: wrap;
   height: 1.15rem;
   overflow: hidden;
+}
+
+.asset-symbol-row > * {
+  flex-shrink: 0;
+}
+
+/* Il badge del tipo cede spazio per primo: il contenitore parte da larghezza 0,
+   cresce fino alla larghezza del badge e, se non ci sta, il badge va a capo
+   (sotto lo spaziatore ::before alto quanto la riga) e sparisce per intero.
+   Così il pulsante 💼 resta visibile anche a colonna stretta. */
+.asset-badge-slot {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: max-content;
+  height: 1.15rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  overflow: hidden;
+}
+
+.asset-badge-slot::before {
+  content: '';
+  width: 0;
+  height: 100%;
 }
 
 .delete-btn {
