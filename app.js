@@ -602,7 +602,6 @@ function savePortfolioToStorage(immediate = false) {
 
 const HISTORY_STORAGE_KEY = 'marketpulse_history_v4';
 const INCREMENTAL_SYNC_COOLDOWN_MS = 10000; // Minimum interval between incremental candle fetches per key
-const STOCK_QUOTE_POLL_COOLDOWN_MS = 30000; // Poll stock/ETF quotes every 30s without API key
 
 // --- Initialization (Ultra-Fast Startup, Zero-Cache) ---
 document.addEventListener('DOMContentLoaded', () => {
@@ -1008,7 +1007,7 @@ function renderFearGreed(val, label) {
   }
 }
 
-// --- Keyless Symbol & Market Helpers (Yahoo Finance, CNBC & Stooq) ---
+// --- Keyless Symbol & Market Helpers (Yahoo Finance & CNBC) ---
 function getCnbcSymbol(asset) {
   const raw = (asset && asset.marketSymbol && asset.type !== 'crypto')
     ? String(asset.marketSymbol).trim().toUpperCase()
@@ -1170,15 +1169,6 @@ function convertToEur(val, assetOrCurrency) {
   if (val === undefined || val === null || isNaN(val)) return 0;
   const rate = getEurRate(assetOrCurrency);
   return val / (rate || 1.0);
-}
-
-function getStooqSymbol(asset) {
-  const sym = (asset.symbol || '').trim().toLowerCase();
-  if (sym.includes('.')) return sym;
-  if (sym === 'vwce' || (asset.exchange && asset.exchange.toUpperCase().includes('XETRA'))) {
-    return `${sym}.de`;
-  }
-  return `${sym}.us`;
 }
 
 function formatVolumeCompact(vol) {
@@ -6183,51 +6173,6 @@ function updateBrokerLinks(asset) {
 }
 
 // --- Candlestick & Technical Indicators Generator ---
-async function fetchStooqBarsKeyless(asset, isIncremental = false) {
-  try {
-    const stooqSym = getStooqSymbol(asset);
-    const targetUrl = `https://stooq.com/q/d/l/?s=${encodeURIComponent(stooqSym)}&i=d`;
-    const isValidCsv = (txt) => typeof txt === 'string' && txt.includes('Date,Open,High,Low,Close') && txt.trim().split(/\r?\n/).length > 2;
-    const csvText = await fetchUrlViaKeylessGateways(targetUrl, false, isValidCsv);
-    if (!isValidCsv(csvText)) return null;
-
-    const lines = csvText.trim().split(/\r?\n/);
-    const allBars = [];
-    for (let i = 1; i < lines.length; i++) {
-      const cols = lines[i].split(',');
-      if (cols.length >= 5) {
-        const dt = new Date(`${cols[0]}T16:00:00Z`);
-        const o = parseFloat(cols[1]);
-        const h = parseFloat(cols[2]);
-        const l = parseFloat(cols[3]);
-        const c = parseFloat(cols[4]);
-        const v = cols.length >= 6 && parseFloat(cols[5]) > 0 ? parseFloat(cols[5]) : null;
-        if (!isNaN(dt.getTime()) && !isNaN(o) && !isNaN(c)) {
-          allBars.push({ time: dt, open: o, high: h, low: l, close: c, volume: v });
-        }
-      }
-    }
-
-    if (allBars.length === 0) return null;
-
-    const maxCount = isIncremental ? 5 : 1300;
-    const sliced = allBars.slice(-maxCount);
-
-    if (allBars.length > 0) {
-      syncAssetQuoteFromBars(asset, allBars);
-      saveAssetsToStorage();
-      renderAssetList();
-      if (AppState.selectedAsset && AppState.selectedAsset.symbol === asset.symbol) {
-        updateSelectedAssetHeader();
-      }
-    }
-
-    return sliced;
-  } catch (e) {
-    return null;
-  }
-}
-
 function parseYahooBarsFromResponse(fetchedData) {
   if (!isValidYahooChartPayload(fetchedData)) return { resObj: null, parsed: [] };
   const resObj = fetchedData.chart.result[0];

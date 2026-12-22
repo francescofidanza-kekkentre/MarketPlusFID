@@ -59,7 +59,7 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 1. First it tries the local `server.py` endpoints: `/api/history`, `/api/search`, `/api/openfigi` (ISIN lookup).
    - `isLocalApiAvailable()` probes `/api/status` once per session and caches the result in `AppState.localApiAvailable`. On Firebase Hosting or any other static server the probe fails, so the local endpoints are skipped.
    - A failure on a single request only falls through to the next source for that request. Don't let one per-request error disable the local server globally.
-2. Then it falls back to public CORS proxies (`fetchUrlViaKeylessGateways`: allorigins, corsproxy.io) that wrap Yahoo Finance, along with other sources such as Stooq-style symbols.
+2. Then it falls back to public CORS proxies (`fetchUrlViaKeylessGateways`: allorigins, corsproxy.io) that wrap Yahoo Finance.
 3. Crypto comes directly from the Binance REST API. Fear & Greed comes from alternative.me.
 
 `server.py` proxies Yahoo v8 chart and search, with CNBC as a fallback, and keeps an incremental per-symbol bar store in `history_cache.json`. That file is not committed and is excluded from hosting. Responses are rebuilt in the Yahoo v8 chart JSON shape, so the frontend parses one format whatever the source.

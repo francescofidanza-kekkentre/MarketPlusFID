@@ -606,11 +606,6 @@ body.col-resizing * {
   text-overflow: ellipsis;
 }
 
-.asset-sparkline {
-  width: 54px;
-  height: 24px;
-}
-
 .asset-price-box {
   text-align: right;
   display: flex;
@@ -2175,10 +2170,6 @@ body.col-resizing * {
     padding: 6px 10px;
   }
 
-  .asset-card {
-    padding: 12px 10px;
-  }
-
   /* Modals on Mobile */
   .modal-window {
     width: 95% !important;
@@ -2781,14 +2772,6 @@ body.col-resizing * {
 .ai-gemini-btn:disabled {
   opacity: 0.65;
   cursor: wait;
-}
-
-.port-ai-gemini-tip {
-  margin-top: 7px;
-  padding-top: 6px;
-  border-top: 1px dashed rgba(167, 139, 250, 0.3);
-  font-size: 0.7rem;
-  color: #ddd6fe;
 }
 
 .port-ai-fallback-note {
@@ -3486,19 +3469,6 @@ body.col-resizing * {
 .port-metric-sub {
   font-size: 0.68rem;
   color: var(--text-muted);
-}
-
-.port-metric-val {
-  font-size: 0.8rem;
-  color: var(--text-primary);
-  margin-top: 2px;
-}
-
-.port-metric-native {
-  font-size: 0.7rem;
-  color: var(--text-muted);
-  font-weight: normal;
-  margin-left: 4px;
 }
 
 .port-metric-right {
