@@ -12232,6 +12232,8 @@ function setupKeyboardShortcuts() {
     }
 
     if (isInputFocused) return;
+    // Alcuni keydown sintetici (autocompletamento del browser, estensioni) arrivano senza e.key
+    if (typeof e.key !== 'string') return;
 
     if (e.key === '/') {
       e.preventDefault();
