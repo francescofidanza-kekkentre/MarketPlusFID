@@ -1822,7 +1822,7 @@ const WHITE_LIST_GOV_ISINS = new Set([
 const EUR_MICAR_EMT_SYMBOLS = new Set(['EURC', 'EURI', 'EURT', 'AEUR', 'EURCV', 'EUROP', 'EURS']);
 
 function formatItEurAmount(val) {
-  return Number(val || 0).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(val || 0).toLocaleString('it-IT', { useGrouping: 'always', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 /**
@@ -3282,7 +3282,7 @@ function renderGeminiSuggestedAssetsGrid(recommendedAdditions) {
           ? allocEurRaw
           : ((!isNaN(allocPct) && allocPct > 0) ? Math.round((allocPct / 100) * totalBudget) : null);
         const budgetPill = (!isNaN(allocPct) && allocPct > 0)
-          ? `<div class="port-ai-budget-pill">💰 ${Math.round(allocPct)}%${allocEur != null ? ` • € ${Math.round(allocEur).toLocaleString('it-IT')}` : ''}</div>`
+          ? `<div class="port-ai-budget-pill">💰 ${Math.round(allocPct)}%${allocEur != null ? ` • € ${Math.round(allocEur).toLocaleString('it-IT', { useGrouping: 'always' })}` : ''}</div>`
           : '';
         return `
           <div class="port-ai-suggestion-card ${inAppAsset ? 'is-clickable' : ''}" ${inAppAsset ? `data-suggest-symbol="${escapePortfolioHtml(inAppAsset.symbol)}" title="Clicca per aprire il grafico di ${escapePortfolioHtml(inAppAsset.symbol)}"` : ''}>
@@ -3457,7 +3457,7 @@ function clampScore(v) {
 function formatPlanPct(v, signed = false) {
   const digits = Math.abs(v) < 10 ? 1 : 0;
   const rounded = Number(v.toFixed(digits));
-  const s = Math.abs(rounded).toLocaleString('it-IT', { maximumFractionDigits: digits });
+  const s = Math.abs(rounded).toLocaleString('it-IT', { useGrouping: 'always', maximumFractionDigits: digits });
   if (!signed) return `${s}%`;
   return `${rounded > 0 ? '+' : (rounded < 0 ? '−' : '')}${s}%`;
 }
@@ -4499,7 +4499,7 @@ function renderPortfolioAiAnalysisSection() {
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <span class="port-profile-chip">📊 ${escapePortfolioHtml(formatPortfolioCompositionLabel(activePf.composition))}</span>
             <span class="port-profile-chip">⏱ ${escapePortfolioHtml(activePf.horizon || '>12 MESI')}</span>
-            <span class="port-profile-chip">💰 € ${(activePf.budgetEur || 2000).toLocaleString('it-IT')}</span>
+            <span class="port-profile-chip">💰 € ${(activePf.budgetEur || 2000).toLocaleString('it-IT', { useGrouping: 'always' })}</span>
             <span class="port-profile-chip">🛡️ ${escapePortfolioHtml(formatPortfolioRiskLabel(activePf.riskProfile))}</span>
             ${isOnlineAiAvailable() ? `<button type="button" class="ai-gemini-btn" id="btnGeminiPortfolioEval" ${isGemLoading ? 'disabled' : ''}>
               ${isGemLoading ? '⏳ IA ONLINE...' : (hasGemini ? '✦ Aggiorna' : '✦ IA ONLINE')}
@@ -4853,7 +4853,7 @@ function renderPortfolioHealthPane() {
         <div class="port-alloc-row">
           <div class="port-alloc-meta">
             <span>${label}</span>
-            <strong>${pct.toFixed(1)}% (€ ${val.toLocaleString('it-IT', { maximumFractionDigits: 0 })})</strong>
+            <strong>${pct.toFixed(1)}% (€ ${val.toLocaleString('it-IT', { useGrouping: 'always', maximumFractionDigits: 0 })})</strong>
           </div>
           <div class="port-alloc-track">
             <div class="port-alloc-fill ${pct > 75 ? 'is-warn' : 'is-ok'}" style="width:${Math.min(100, pct).toFixed(1)}%"></div>
@@ -5052,7 +5052,7 @@ function renderPortfolioSimulatorPane() {
         </div>
         <div class="calc-quick-chips">
           ${[250, 500, 1000, 2500].map(v => `
-            <span class="calc-chip port-sim-chip ${addAmount === v ? 'active' : ''}" data-sim-amt="${v}">${v.toLocaleString('it-IT')}€</span>
+            <span class="calc-chip port-sim-chip ${addAmount === v ? 'active' : ''}" data-sim-amt="${v}">${v.toLocaleString('it-IT', { useGrouping: 'always' })}€</span>
           `).join('')}
         </div>
       </div>
@@ -5074,7 +5074,7 @@ function renderPortfolioSimulatorPane() {
       <div class="port-right-kpis" style="margin-bottom:10px;">
         <div class="port-right-kpi">
           <div class="lbl">Nuovo Totale</div>
-          <div class="val">€ ${newTotal.toLocaleString('it-IT', { maximumFractionDigits: 0 })}</div>
+          <div class="val">€ ${newTotal.toLocaleString('it-IT', { useGrouping: 'always', maximumFractionDigits: 0 })}</div>
         </div>
         <div class="port-right-kpi">
           <div class="lbl">Peso ${escapePortfolioHtml(chosen?.symbol || 'Nuovo')}</div>
@@ -5683,7 +5683,7 @@ function renderAssetList() {
         <div class="port-sum-profile-row">
           <span class="port-profile-chip">📊 ${escapePortfolioHtml(formatPortfolioCompositionLabel(activePf.composition))}</span>
           <span class="port-profile-chip">⏱ ${escapePortfolioHtml(activePf.horizon || '>12 MESI')}</span>
-          <span class="port-profile-chip">💰 € ${(activePf.budgetEur || 2000).toLocaleString('it-IT')}</span>
+          <span class="port-profile-chip">💰 € ${(activePf.budgetEur || 2000).toLocaleString('it-IT', { useGrouping: 'always' })}</span>
           <span class="port-profile-chip">🛡️ ${escapePortfolioHtml(formatPortfolioRiskLabel(activePf.riskProfile))}</span>
         </div>
       </div>
@@ -6030,9 +6030,9 @@ function formatCurrency(val, assetOrCurrency) {
   const sym = getCurrencySymbol(assetOrCurrency);
   const absVal = Math.abs(val);
   const sign = val < 0 ? '-' : '';
-  const formattedNum = absVal >= 1000
-    ? absVal.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    : (absVal < 0.01 && absVal > 0 ? absVal.toFixed(4) : absVal.toFixed(2));
+  // Sempre formato italiano (virgola decimale), come nel resto dell'app
+  const digits = absVal < 0.01 && absVal > 0 ? 4 : 2;
+  const formattedNum = absVal.toLocaleString('it-IT', { useGrouping: 'always', minimumFractionDigits: digits, maximumFractionDigits: digits });
   return `${sign}${sym} ${formattedNum}`;
 }
 
@@ -7469,9 +7469,9 @@ function formatPriceWithIso(val, asset) {
   const curIso = (asset?.currency || 'EUR').toUpperCase();
   const curSym = curIso === 'EUR' ? '€' : (curIso === 'USD' ? '$' : (getCurrencySymbol(asset) || curIso).trim());
   const decStr = (val >= 1000)
-    ? val.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    ? val.toLocaleString('it-IT', { useGrouping: 'always', minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : (val > 0 && val < 1)
-      ? Number(Number(val).toPrecision(4)).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 16 })
+      ? Number(Number(val).toPrecision(4)).toLocaleString('it-IT', { useGrouping: 'always', minimumFractionDigits: 2, maximumFractionDigits: 16 })
       : Number(val).toFixed(2).replace('.', ',');
   return `${decStr} ${curSym} (${decStr} ${curIso})`;
 }
@@ -7737,7 +7737,7 @@ function renderAdvancedMetricsPanel(m, asset, pfCtx) {
     let note = `Perdita media nei giorni peggiori (CVaR): −${m.cvar95Pct.toFixed(2)}%`;
     if (pfCtx && pfCtx.inPortfolio && pfCtx.currentValEur > 0) {
       const eur = pfCtx.currentValEur * m.var95Pct / 100;
-      note = `Sulla tua posizione ≈ −€ ${eur.toLocaleString('it-IT', { maximumFractionDigits: 0 })} • CVaR −${m.cvar95Pct.toFixed(2)}%`;
+      note = `Sulla tua posizione ≈ −€ ${eur.toLocaleString('it-IT', { useGrouping: 'always', maximumFractionDigits: 0 })} • CVaR −${m.cvar95Pct.toFixed(2)}%`;
     }
     add('Perdita giornaliera 1 su 20 (VaR 95%)', `−${m.var95Pct.toFixed(2)}%`, note,
       m.var95Pct > 5 ? 'down' : (m.var95Pct < 2 ? 'up' : 'neutral'));
@@ -7820,8 +7820,8 @@ function updateAiInvestmentEvaluation(asset, bars, techScore = 50) {
   const currentPrice = asset.price != null ? asset.price : last.close;
   const fund = asset.fundamentals || {};
   const pfCtx = getAssetPortfolioContext(asset, currentPrice);
-  const fmtEurVal = (v) => `€ ${Number(v || 0).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const fmtSharesVal = (s) => Number.isInteger(s) ? String(s) : Number(s).toLocaleString('it-IT', { maximumFractionDigits: 4 });
+  const fmtEurVal = (v) => `€ ${Number(v || 0).toLocaleString('it-IT', { useGrouping: 'always', minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const fmtSharesVal = (s) => Number.isInteger(s) ? String(s) : Number(s).toLocaleString('it-IT', { useGrouping: 'always', maximumFractionDigits: 4 });
 
   if (tagEl) {
     tagEl.textContent = pfCtx.inPortfolio
@@ -8775,7 +8775,7 @@ function getRiskCalcFx(asset) {
 }
 
 function formatRiskNumber(val, decimals = 2) {
-  return val.toLocaleString('it-IT', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  return val.toLocaleString('it-IT', { useGrouping: 'always', minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 }
 
 // Il capitale è sempre in euro: prezzi nella valuta del titolo, risultati convertiti in euro.

@@ -476,6 +476,7 @@ body.col-resizing * {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
   border: 1px solid transparent;
@@ -498,12 +499,20 @@ body.col-resizing * {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .asset-symbol-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* Una sola riga visibile: se manca spazio, badge e pulsanti vanno a capo
+     e restano nascosti per intero invece di apparire tagliati a metà */
+  flex-wrap: wrap;
+  height: 1.15rem;
+  overflow: hidden;
 }
 
 .delete-btn {
@@ -569,9 +578,12 @@ body.col-resizing * {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 0 0 auto;
 }
 
+/* Simbolo valuta e importo sempre sulla stessa riga, anche a colonna stretta */
 .asset-price {
+  white-space: nowrap;
   font-weight: 700;
   font-size: 0.9rem;
   font-family: var(--font-mono);
