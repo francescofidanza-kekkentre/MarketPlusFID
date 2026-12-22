@@ -5953,7 +5953,7 @@ function renderAssetList() {
             <button class="portfolio-btn ${isInPort ? 'in-portfolio' : ''}" data-symbol="${asset.symbol}" title="${isInPort ? 'In Portafoglio (modifica)' : 'Aggiungi al Portafoglio'}">
               ${isInPort ? '💼' : '💼+'}
             </button>
-            <button class="delete-btn" title="Elimina asset">🗑️</button>
+            <span class="asset-del-slot"><button class="delete-btn" title="Elimina asset">🗑️</button></span>
           </div>
           <span class="asset-name" title="${asset.name}">${asset.name}</span>
         </div>

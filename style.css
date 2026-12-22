@@ -519,11 +519,14 @@ body.col-resizing * {
   flex-shrink: 0;
 }
 
-/* Il badge del tipo cede spazio per primo: il contenitore parte da larghezza 0,
-   cresce fino alla larghezza del badge e, se non ci sta, il badge va a capo
-   (sotto lo spaziatore ::before alto quanto la riga) e sparisce per intero.
-   Così il pulsante 💼 resta visibile anche a colonna stretta. */
-.asset-badge-slot {
+/* Contenitori che cedono spazio senza mai tagliare a metà il contenuto:
+   partono da larghezza 0 e crescono fino a quella del contenuto; se non ci
+   sta, il contenuto va a capo (sotto lo spaziatore ::before alto quanto la
+   riga) e sparisce per intero.
+   Priorità: lo spazio libero va prima al badge del tipo (flex-grow alto) e
+   poi al 🗑️, che quindi sparisce per primo; il 💼 non cede mai spazio. */
+.asset-badge-slot,
+.asset-del-slot {
   flex: 1 1 0;
   min-width: 0;
   max-width: max-content;
@@ -535,7 +538,16 @@ body.col-resizing * {
   overflow: hidden;
 }
 
-.asset-badge-slot::before {
+.asset-badge-slot {
+  flex-grow: 1000;
+}
+
+.asset-del-slot {
+  margin-left: auto;
+}
+
+.asset-badge-slot::before,
+.asset-del-slot::before {
   content: '';
   width: 0;
   height: 100%;
