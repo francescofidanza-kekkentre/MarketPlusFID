@@ -474,7 +474,11 @@ export function getCurrentUser() {
 // le API REST del provider scelto (Gemini, Claude o ChatGPT). Nessun costo sul progetto Firebase
 // del proprietario. La chiave arriva da app.js, che la conserva solo sul dispositivo; qui non viene
 // mai salvata.
-const AI_REQUEST_TIMEOUT_MS = 120000;
+// Tempo massimo di attesa di un'analisi. Quando il servizio è sovraccarico la richiesta può restare
+// in sospeso per minuti (Gemini, dicembre 2026: oltre 120 s, oppure una risposta valida dopo ~58 s):
+// oltre questo limite l'app si ferma, senza ripetere, e resta l'analisi locale.
+const AI_REQUEST_TIMEOUT_MS = 90000;
+const AI_VERIFY_TIMEOUT_MS = 20000;
 // Il limite comprende anche il "ragionamento" interno del modello: con 1400 la risposta JSON
 // veniva troncata a metà ("Unterminated string in JSON") e la proposta di portafoglio non compariva.
 const GEMINI_MAX_OUTPUT_TOKENS = 8192;
@@ -496,7 +500,7 @@ const AI_PROVIDER_LABELS = { gemini: 'Gemini', anthropic: 'Claude', openai: 'Cha
 class AiApiError extends Error {
   constructor(message, code) {
     super(message);
-    this.code = code; // INVALID_KEY | PERMISSION | QUOTA | NETWORK | SERVER | REFUSAL | BAD_RESPONSE
+    this.code = code; // INVALID_KEY | PERMISSION | QUOTA | NETWORK | TIMEOUT | SERVER | REFUSAL | BAD_RESPONSE
   }
 }
 
@@ -536,6 +540,9 @@ function toAiApiError(provider, status, body) {
   if (status === 429) {
     return new AiApiError(`Limite di utilizzo della tua chiave ${label} raggiunto: riprova più tardi`, 'QUOTA');
   }
+  if (status === 503 || /high demand|overloaded/i.test(`${type} ${message}`)) {
+    return new AiApiError(`${label} è sovraccarico in questo momento: riprova tra qualche minuto`, 'SERVER');
+  }
   if (status >= 500) {
     return new AiApiError(`Servizio ${label} temporaneamente non disponibile`, 'SERVER');
   }
@@ -548,9 +555,12 @@ async function aiFetch(provider, url, headers, init = {}) {
     res = await fetch(url, {
       ...init,
       headers: { 'Content-Type': 'application/json', ...headers },
-      signal: AbortSignal.timeout(AI_REQUEST_TIMEOUT_MS)
+      signal: AbortSignal.timeout(init.method === 'GET' ? AI_VERIFY_TIMEOUT_MS : AI_REQUEST_TIMEOUT_MS)
     });
   } catch (netErr) {
+    if (netErr && netErr.name === 'TimeoutError') {
+      throw new AiApiError(`${AI_PROVIDER_LABELS[provider] || 'IA'} non ha risposto in tempo (probabilmente è sovraccarico): riprova tra qualche minuto`, 'TIMEOUT');
+    }
     // OpenAI risponde agli errori delle analisi (chiave revocata, credito esaurito, limiti) senza
     // l'intestazione CORS: il browser blocca la risposta e qui arriva solo un errore di rete
     if (provider === 'openai' && init.method === 'POST') {
@@ -723,7 +733,13 @@ async function generateAiJson(provider, apiKey, model, prompt, options) {
     } catch (err) {
       lastError = err;
       console.warn(`[IA online ${label}] Tentativo ${attempt + 1} fallito:`, err);
-      if (['INVALID_KEY', 'PERMISSION', 'QUOTA', 'REFUSAL'].includes(err.code)) break;
+      // Si riprova solo una risposta tagliata o non valida, o un errore immediato del server dopo
+      // una breve pausa. Un'attesa scaduta non si ripete: il pulsante resterebbe bloccato il doppio.
+      if (err.code === 'SERVER') {
+        if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 2000));
+      } else if (err.code !== 'BAD_RESPONSE') {
+        break;
+      }
     }
   }
   throw lastError;
