@@ -364,7 +364,7 @@ let isRemoteUpdateInProgress = false;
 async function getFirebaseModule() {
   if (FirebaseModule) return FirebaseModule;
   try {
-    FirebaseModule = await import('./firebase-sync.js?v=78');
+    FirebaseModule = await import('./firebase-sync.js?v=79');
     return FirebaseModule;
   } catch (err) {
     console.warn('[MarketPulse] Firebase sync module could not be loaded:', err);
@@ -9419,7 +9419,8 @@ function setupEventListeners() {
 // Le larghezze di Watchlist (sinistra) e Strumenti (destra) restano solo su questo dispositivo:
 // schermi diversi vogliono larghezze diverse. La colonna centrale prende lo spazio che resta.
 const COLUMN_WIDTHS_KEY = 'mp_column_widths';
-const COLUMN_LIMITS = { left: [220, 600], right: [260, 640] };
+// Sotto i 280 px, con i codici ISIN lunghi, nella Watchlist sparirebbe il pulsante 💼
+const COLUMN_LIMITS = { left: [280, 600], right: [260, 640] };
 const COLUMN_CENTER_MIN = 420;
 const COLUMN_KEY_STEP = 16;
 

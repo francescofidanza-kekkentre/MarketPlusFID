@@ -264,6 +264,65 @@ body {
   filter: brightness(1.1);
 }
 
+/* Finestre desktop strette: la barra in alto si compatta perché i pulsanti a destra restino visibili.
+   Se manca ancora spazio, cede solo il testo sullo stato dei mercati (con i puntini) */
+@media (min-width: 901px) and (max-width: 1360px) {
+  .app-header {
+    gap: 10px;
+  }
+
+  .brand-title span.badge-desktop,
+  .fear-greed-pill > span:first-child {
+    display: none;
+  }
+
+  .brand-section,
+  .fear-greed-pill,
+  .header-actions,
+  .header-actions .btn-icon {
+    flex-shrink: 0;
+  }
+
+  .market-status-bar,
+  .status-pill {
+    min-width: 0;
+  }
+
+  .status-indicator {
+    flex-shrink: 0;
+  }
+
+  .status-pill,
+  .fear-greed-pill,
+  .btn-install {
+    white-space: nowrap;
+  }
+
+  #marketHoursText {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .market-status-bar,
+  .header-actions {
+    gap: 8px;
+  }
+}
+
+@media (min-width: 901px) and (max-width: 1200px) {
+  .search-input,
+  .search-input:focus {
+    width: 170px;
+  }
+}
+
+/* Resta l'icona: il testo è nel title del pulsante */
+@media (min-width: 901px) and (max-width: 1100px) {
+  .btn-install span {
+    display: none;
+  }
+}
+
 /* App Main Container (3-Column Layout) */
 /* Le larghezze laterali sono variabili: le maniglie .col-resizer le cambiano (stile inline) */
 .app-main {

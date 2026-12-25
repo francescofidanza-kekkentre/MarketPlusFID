@@ -16,8 +16,10 @@ Controlla:
      AppState.settings è ammesso dalle whitelist `hasOnly` di firestore.rules.
   5. Classifiche notturne: tools/rankings.mjs trova in app.js il codice del punteggio
      e l'elenco degli strumenti è valido (senza rete).
+  6. Test automatici: esegue tools/tests/*.test.mjs con `node --test` (senza rete).
 """
 
+import glob
 import json
 import os
 import re
@@ -275,12 +277,41 @@ def check_rankings():
         fail(next((l for l in lines if 'Error' in l), lines[0] if lines else 'errore'))
 
 
+# --------------------------------------------------------------------------
+# 6. Test automatici
+# --------------------------------------------------------------------------
+def check_tests():
+    print("6. Test automatici (tools/tests)")
+    files = sorted(glob.glob('tools/tests/*.test.mjs'))
+    if not files:
+        fail("nessun file di test in tools/tests")
+        return
+    try:
+        r = subprocess.run(['node', '--test', '--test-reporter=tap', *files],
+                           capture_output=True, text=True, timeout=60)
+    except FileNotFoundError:
+        fail("node non trovato nel PATH")
+        return
+    except subprocess.TimeoutExpired:
+        fail("i test non sono finiti entro 60 secondi")
+        return
+    totals = dict(re.findall(r'^# (tests|pass|fail) (\d+)$', r.stdout, flags=re.M))
+    passed, total = int(totals.get('pass', 0)), int(totals.get('tests', 0))
+    if r.returncode == 0 and total > 0 and passed == total:
+        ok(f"{passed} test superati in {len(files)} file")
+        return
+    for name in re.findall(r'^\s*not ok \d+ - (.+)$', r.stdout, flags=re.M):
+        fail(f"test fallito: {name}")
+    fail(f"test superati: {passed} su {total} (dettagli: node --test tools/tests/*.test.mjs)")
+
+
 if __name__ == '__main__':
     check_syntax()
     check_cache_busting()
     check_help_guide()
     check_firestore()
     check_rankings()
+    check_tests()
     print()
     if errors:
         print(f"✗ {len(errors)} problema/i trovato/i")

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 MarketPulse Pro: a no-build, vanilla-JS PWA for tracking stocks, ETFs, bonds, certificates and crypto, with charting, position sizing, multi-portfolio P&L (Italian tax regimes) and "IA ONLINE" analysis (Gemini, Claude or ChatGPT with each user's own API key). The UI, comments, logs and docs are in **Italian**. Keep new user-facing strings in Italian.
 
-There is no package.json, bundler or test suite. Files are served as they are. `tools/check.py` is the only automated check.
+There is no package.json or bundler. Files are served as they are. `tools/check.py` runs every automated check, including the tests in `tools/tests/`.
 
 ## Workspace rules (from GEMINI.md)
 
@@ -22,6 +22,7 @@ There is no package.json, bundler or test suite. Files are served as they are. `
    - that the guide copy embedded in `app.js` matches `ISTRUZIONI.md`
    - that everything synced to Firestore is allowed by `firestore.rules`
    - that `tools/rankings.mjs` can still read the scoring code from `app.js`, and that the instrument list is valid
+   - that the automated tests in `tools/tests/` pass
 3. **Deploy only when the user asks for it in chat.** Never deploy on your own initiative. The user always commits and pushes themselves: never push. **A push to `main` publishes the test site** (see Deployment).
    - Stable site, Firebase Hosting: https://marketpulsepro-682ff.web.app/
    - Test site, GitHub Pages: https://francescofidanza-kekkentre.github.io/MarketPlusFID/
@@ -30,6 +31,7 @@ There is no package.json, bundler or test suite. Files are served as they are. `
 ## Commands
 
 - **Consistency and syntax checks:** `python3 tools/check.py`. It exits with code 1 on failure and needs `node` on the PATH.
+- **Automated tests only:** `node --test tools/tests/*.test.mjs` (Node 24 or later, standard library only, no network). `tools/check.py` runs them too. They cover the online-AI errors, timeouts and retries (`ia-online.test.mjs`), and the Italian number formats, keyboard shortcuts and manifest icons (`interfaccia.test.mjs`). They load the real code from `app.js` and `firebase-sync.js`: if you rename a function they use, update the test. Layout is not covered: check it in a browser.
 - **Run locally (with the API proxy):** `python3 server.py`. It uses only the standard library and binds the first free port among 8080, 8000, 5000, 3000. At startup it refreshes every cached history.
 - **Refresh the history cache only:** `python3 server.py --sync` (or `--update`)
 - **Deploy to Firebase Hosting (only on request):** `gh workflow run firebase-deploy.yml`. It always publishes the pushed `main` branch, whichever branch it is started from. This is also the default VS Code build task.

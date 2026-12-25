@@ -549,6 +549,10 @@ function toAiApiError(provider, status, body) {
   return new AiApiError(`Errore ${label} (${status}): ${message || 'richiesta non valida'}`, 'BAD_RESPONSE');
 }
 
+function aiTimeoutError(provider) {
+  return new AiApiError(`${AI_PROVIDER_LABELS[provider] || 'IA'} non ha risposto in tempo (probabilmente è sovraccarico): riprova tra qualche minuto`, 'TIMEOUT');
+}
+
 async function aiFetch(provider, url, headers, init = {}) {
   let res;
   try {
@@ -558,9 +562,7 @@ async function aiFetch(provider, url, headers, init = {}) {
       signal: AbortSignal.timeout(init.method === 'GET' ? AI_VERIFY_TIMEOUT_MS : AI_REQUEST_TIMEOUT_MS)
     });
   } catch (netErr) {
-    if (netErr && netErr.name === 'TimeoutError') {
-      throw new AiApiError(`${AI_PROVIDER_LABELS[provider] || 'IA'} non ha risposto in tempo (probabilmente è sovraccarico): riprova tra qualche minuto`, 'TIMEOUT');
-    }
+    if (netErr && netErr.name === 'TimeoutError') throw aiTimeoutError(provider);
     // OpenAI risponde agli errori delle analisi (chiave revocata, credito esaurito, limiti) senza
     // l'intestazione CORS: il browser blocca la risposta e qui arriva solo un errore di rete
     if (provider === 'openai' && init.method === 'POST') {
@@ -568,7 +570,11 @@ async function aiFetch(provider, url, headers, init = {}) {
     }
     throw new AiApiError(`${AI_PROVIDER_LABELS[provider] || 'IA'} non raggiungibile: controlla la connessione`, 'NETWORK');
   }
-  const body = await res.json().catch(() => null);
+  const body = await res.json().catch(readErr => {
+    // Il tempo può scadere anche a metà della risposta: non va scambiato per una risposta vuota, che si ripete
+    if (readErr && readErr.name === 'TimeoutError') throw aiTimeoutError(provider);
+    return null;
+  });
   if (!res.ok) throw toAiApiError(provider, res.status, body);
   return body;
 }
