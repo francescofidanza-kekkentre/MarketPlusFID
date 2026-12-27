@@ -917,6 +917,8 @@ body.col-resizing * {
 /* Sub-chart Indicator Containers */
 .subchart-container {
   height: 110px;
+  /* Senza questo la colonna centrale lo schiaccia a 1 px e RSI e MACD non si vedono */
+  flex-shrink: 0;
   border-top: 1px solid var(--border-color);
   background: #070a10;
   position: relative;

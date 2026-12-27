@@ -6724,12 +6724,10 @@ function showChartNoData(asset, customMsg1 = null, customMsg2 = null) {
   ctx.fillText(msg2, width / 2, height / 2 + 12);
   ctx.textAlign = 'left';
 
-  // Clear indicator canvases too
-  ['rsiCanvas', 'macdCanvas'].forEach(id => {
-    const c = document.getElementById(id);
-    if (c) {
-      c.getContext('2d').clearRect(0, 0, c.width, c.height);
-    }
+  // Senza dati RSI e MACD si nascondono; li rimostrano renderRsiChart e renderMacdChart
+  ['rsiSubchartWrapper', 'macdSubchartWrapper'].forEach(id => {
+    const w = document.getElementById(id);
+    if (w) w.style.display = 'none';
   });
 }
 

@@ -155,6 +155,12 @@ test('la Watchlist non scende sotto i 280 px, dove il pulsante 💼 sparirebbe',
   assert.equal(contesto.clampColumnWidth('left', 350, 340, 1500), 350);
 });
 
+test('i riquadri di RSI e MACD non vengono schiacciati dalla colonna del grafico', () => {
+  const regola = /^\.subchart-container \{[^}]*\}/m.exec(leggi('style.css'));
+  assert.ok(regola, 'Regola .subchart-container non trovata in style.css');
+  assert.match(regola[0], /flex-shrink: 0;/);
+});
+
 test('le icone del manifest e delle scorciatoie esistono su disco', () => {
   const { icons, shortcuts = [] } = JSON.parse(manifest);
   for (const { src } of [...icons, ...shortcuts.flatMap(s => s.icons ?? [])]) {
